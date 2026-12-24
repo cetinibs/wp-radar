@@ -51,6 +51,7 @@ class WPGK_Agent_Firewall {
 			}
 			add_action( 'application_password_did_authenticate', array( $this, 'uygulama_parolasi' ), 10, 2 );
 			add_filter( 'rest_pre_dispatch', array( $this, 'istek_denetle' ), 4, 3 );
+			add_action( 'xmlrpc_call', array( $this, 'xmlrpc_denetle' ) );
 			add_filter( 'map_meta_cap', array( $this, 'yetki_kis' ), PHP_INT_MAX, 3 );
 			add_filter( 'wp_register_ability_args', array( $this, 'yetenek_sarmala' ), PHP_INT_MAX, 2 );
 			add_filter( 'rest_request_after_callbacks', array( $this, 'denetim_izi' ), 99, 3 );
@@ -79,7 +80,7 @@ class WPGK_Agent_Firewall {
 			'ad'        => isset( $parola['name'] ) ? WPGK_Util::kes( sanitize_text_field( $parola['name'] ), 0, 60 ) : '',
 		);
 		if ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) {
-			self::$yazma = true; // XML-RPC'de okuma/yazma ayrımı yoktur.
+			self::$yazma = true; // Yetki denetimi, hangi metodun çağrıldığı bilinmeden başlar.
 		}
 	}
 
@@ -146,26 +147,51 @@ class WPGK_Agent_Firewall {
 		self::$yazma = true;
 
 		// Araç çağrıları okuma için de POST kullanır; onları yetenek sarmalayıcısı ayırır.
-		$arac = preg_match( WPGK_AI_Guard::AI_ROTA, $rota );
+		$arac = (bool) preg_match( WPGK_AI_Guard::AI_ROTA, $rota );
+		$ret  = $this->yazma_reddi( $yontem . ' ' . $rota, 'DELETE' === $yontem, $arac );
+		return $ret ? WPGK_Util::rest_hata( $ret[0], $ret[1], $ret[2] ) : $sonuc;
+	}
+
+	/**
+	 * Ajanın XML-RPC yazma çağrısına aynı politikayı ve frenleri uygular. WordPress bu
+	 * kancayı oturum açıldıktan sonra, değişiklikten önce çalıştırır.
+	 */
+	public function xmlrpc_denetle( $metot ) {
+		// wp.newPage ve wp.editPage işi metaWeblog metotlarına devreder; orada sayılırlar.
+		if ( null === self::$ajan || in_array( $metot, array( 'wp.newPage', 'wp.editPage' ), true ) || preg_match( '/\.(get|suggest|supported)/', $metot ) ) {
+			return;
+		}
+		$ret = $this->yazma_reddi( 'XML-RPC ' . $metot, false !== strpos( $metot, '.delete' ), false );
+		if ( $ret ) {
+			$GLOBALS['wp_xmlrpc_server']->error( $ret[2], $ret[1] ); // Yanıtı yazar ve isteği bitirir.
+		}
+	}
+
+	/**
+	 * Bir yazma işlemini sayar ve reddedilip reddedilmeyeceğine karar verir.
+	 *
+	 * @return array|null Ret varsa array( kod, mesaj, HTTP durumu ).
+	 */
+	protected function yazma_reddi( $islem, $silme, $arac ) {
 		if ( 'salt_okunur' === $this->politika && ! $arac ) {
-			$this->olay( 'ajan_yazma_engel', sprintf( 'Salt okunur politika: %s %s engellendi.', $yontem, $rota ), $yontem . $rota );
-			return WPGK_Util::rest_hata( 'wpgk_ajan_salt_okunur', 'Bu site ajanlara yalnızca okuma izni veriyor.', 403 );
+			$this->olay( 'ajan_yazma_engel', sprintf( 'Salt okunur politika: %s engellendi.', $islem ), $islem );
+			return array( 'wpgk_ajan_salt_okunur', 'Bu site ajanlara yalnızca okuma izni veriyor.', 403 );
 		}
 
 		$ayarlar = get_option( 'wpgk_ayarlar', array() );
 		$sinir   = max( 10, (int) ( isset( $ayarlar['ajan_yazma_limit'] ) ? $ayarlar['ajan_yazma_limit'] : 120 ) );
 		$kimlik  = md5( self::$ajan['kimlik'] );
 		$asildi  = WPGK_Logger::sayac_arttir( 'ajan_y_' . $kimlik, self::PENCERE_SN ) > $sinir;
-		if ( 'DELETE' === $yontem ) {
+		if ( $silme ) {
 			$asildi = WPGK_Logger::sayac_arttir( 'ajan_s_' . $kimlik, self::PENCERE_SN ) > (int) apply_filters( 'wpgk_ajan_silme_limiti', self::SILME_LIMIT ) || $asildi;
 		}
 		if ( $asildi ) {
-			$this->olay( 'ajan_fren', sprintf( 'Ajan 10 dakikalık %s sınırını aştı.', 'DELETE' === $yontem ? 'silme/yazma' : 'yazma' ), 'fren', 'kritik' );
+			$this->olay( 'ajan_fren', sprintf( 'Ajan 10 dakikalık %s sınırını aştı.', $silme ? 'silme/yazma' : 'yazma' ), 'fren', 'kritik' );
 			if ( 'izle' !== $this->politika ) {
-				return WPGK_Util::rest_hata( 'wpgk_ajan_fren', 'Ajan işlem sınırı aşıldı; daha sonra yeniden deneyin.', 429 );
+				return array( 'wpgk_ajan_fren', 'Ajan işlem sınırı aşıldı; daha sonra yeniden deneyin.', 429 );
 			}
 		}
-		return $sonuc;
+		return null;
 	}
 
 	/* ===================== EN AZ YETKİ ===================== */

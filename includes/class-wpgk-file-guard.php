@@ -638,10 +638,22 @@ class WPGK_File_Guard {
 				// Klasör ayrı bir WordPress kurulumuysa tek bir zararlı dosya yüzünden
 				// bütün site taşınmaz; yalnızca bildirilir.
 				$ayri_site = is_file( $tam . '/wp-config.php' ) || is_file( $tam . '/wp-load.php' );
-				if ( $otomatik && ! $ayri_site && $analiz['dosyalar'] && array_filter( array_map( array( __CLASS__, 'karantinaya_al' ), $analiz['dosyalar'] ) ) ) {
+				if ( $otomatik && ! $ayri_site && $analiz['dosyalar'] ) {
 					// Arka kapıda klasörün tamamı değil yalnızca o dosyalar taşınır.
-					WPGK_Logger::kaydet( 'dosya', 'kok_arka_kapi_karantina', sprintf( 'Kök klasördeki arka kapı dosyaları (%d) karantinaya alındı: /%s — %s', count( $analiz['dosyalar'] ), $ad, $analiz['neden'] ), 'kritik' );
-					$bulgular[] = array( 'klasor' => $ad, 'durum' => 'karantina', 'neden' => $analiz['neden'] );
+					$toplam = count( $analiz['dosyalar'] );
+					$duran  = array();
+					foreach ( $analiz['dosyalar'] as $yol ) {
+						if ( ! self::karantinaya_al( $yol ) ) {
+							$duran[] = str_replace( '\\', '/', substr( $yol, strlen( $kok ) ) );
+						}
+					}
+					if ( count( $duran ) < $toplam ) {
+						WPGK_Logger::kaydet( 'dosya', 'kok_arka_kapi_karantina', sprintf( 'Kök klasördeki arka kapı dosyaları (%d/%d) karantinaya alındı: /%s — %s', $toplam - count( $duran ), $toplam, $ad, $analiz['neden'] ), 'kritik' );
+					}
+					if ( $duran ) {
+						WPGK_Logger::kaydet( 'dosya', 'kok_spam_klasor_tespit', sprintf( 'Karantinaya alınamayan %d arka kapı dosyası hâlâ sitede, elle kaldırın: %s — %s', count( $duran ), implode( ', ', array_slice( $duran, 0, 20 ) ), $analiz['neden'] ), 'kritik' );
+					}
+					$bulgular[] = array( 'klasor' => $ad, 'durum' => $duran ? 'tespit' : 'karantina', 'neden' => $analiz['neden'] );
 				} elseif ( $otomatik && ! $ayri_site && $analiz['doorway'] && self::klasor_karantinaya_al( $tam ) ) {
 					WPGK_Logger::kaydet( 'dosya', 'kok_spam_klasor_karantina', sprintf( 'Zararlı kök klasör karantinaya alındı (uploads/wpgk-karantina): /%s — %s', $ad, $analiz['neden'] ), 'kritik' );
 					$bulgular[] = array( 'klasor' => $ad, 'durum' => 'karantina', 'neden' => $analiz['neden'] );

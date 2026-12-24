@@ -181,7 +181,9 @@ class WPGK_Swarm_Guard {
 			}
 		}
 
-		$site_ip     = $ilk ? WPGK_Logger::sayac_arttir( 'suru_ip', self::PENCERE_SN ) : WPGK_Logger::sayac_oku( 'suru_ip' );
+		// Hem saldıran hem hatalı giriş yapan bir adres site düzeyinde tek adres sayılır.
+		$site_ilk    = 1 === WPGK_Logger::sayac_arttir( 'suru_adres_' . md5( $ip ), self::PENCERE_SN );
+		$site_ip     = $site_ilk ? WPGK_Logger::sayac_arttir( 'suru_ip', self::PENCERE_SN ) : WPGK_Logger::sayac_oku( 'suru_ip' );
 		$site_sayisi = WPGK_Logger::sayac_arttir( 'suru_site', self::PENCERE_SN );
 		if ( $site_sayisi >= self::esik( 'suru_site_esik', 30 ) && $site_ip >= self::SITE_IP_ESIK ) {
 			$this->engelle( 'kusatma', 'suru_kusatma', sprintf( 'Dağıtık saldırı: 10 dakikada %d IP toplam %d saldırı/başarısız giriş üretti. Kuşatma modu 30 dakika açık; giriş formları hesaplama doğrulaması istiyor.', $site_ip, $site_sayisi ), 'kritik' );

@@ -2,7 +2,10 @@
 /**
  * Uçtan uca testler: gerçek bir WordPress'e HTTP ile saldırır ve sonucu denetler.
  *
- * Kullanım: php tests/entegrasyon.php <wp-kök> <url> <parola-dosyası> [node]
+ * Kullanım: php tests/entegrasyon.php <wp-kök> <url> <parola-dosyası> [node] [parça]
+ *
+ * parça: 1 (yamalar, ajanlar, AI) ya da 2 (sürü, giriş, dosya, yükseltme); verilmezse
+ * hepsi çalışır. İki parça ayrı kurulumlarda aynı anda çalıştırılabilir.
  *
  * Yalnızca atılabilir bir kurulumda çalışır (wp-config.php: WPGK_TEST_LAB). Önce
  * eklenti KAPALIYKEN saldırıların gerçekten işe yaradığını gösterir (kontrol), sonra
@@ -12,10 +15,11 @@
 // phpcs:disable
 
 if ( 'cli' !== PHP_SAPI || $argc < 4 ) {
-	exit( "Kullanım: php tests/entegrasyon.php <wp-kök> <url> <parola-dosyası> [node]\n" );
+	exit( "Kullanım: php tests/entegrasyon.php <wp-kök> <url> <parola-dosyası> [node] [parça]\n" );
 }
 list( , $kok, $url, $parola_dosyasi ) = $argv;
 $node   = isset( $argv[4] ) ? $argv[4] : 'node';
+$parca  = isset( $argv[5] ) ? (int) $argv[5] : 0;
 $parola = trim( file_get_contents( $parola_dosyasi ) );
 $_SERVER['HTTP_HOST']       = parse_url( $url, PHP_URL_HOST );
 $_SERVER['SCRIPT_FILENAME'] = $kok . '/index.php';
@@ -190,6 +194,8 @@ function aboneye_dondur( $id ) {
 	$k->remove_all_caps();
 	$k->set_role( 'subscriber' );
 }
+$y = json_istek( 'POST', '/wp-json/batch/v1', array( 'requests' => array( array( 'method' => 'GET', 'path' => '/wp/v2/settings' ) ) ), array( $basic ) );
+dogrula( 'WordPress toplu istekte GET kabul etmiyor (toplu istek her zaman yazmadır)', 400 === $y['kod'] && 'rest_invalid_param' === $y['json']['code'], $y['govde'] );
 $rol_turleri = array( '' => 'düz yazma', 'sifir' => 'administrator => 0', 'yetki' => 'rolsüz doğrudan yetki', 'buyuk' => 'büyük harfli anahtar' );
 foreach ( $rol_turleri as $tur => $ad ) {
 	$y = istek( '/?lab_rol=' . $abone->ID . '&tur=' . $tur );
@@ -238,6 +244,8 @@ foreach ( array( '/wp-content/uploads/lab.php' => 403, '/wp-content/uploads/lab.
 	dogrula( "$yol → $kod", $kod === $y['kod'], $y['kod'] );
 }
 unlink( $yukleme . '/lab.php' );
+
+if ( 2 !== $parca ) : // 1. parça
 
 bolum( 'Sanal yamalar' );
 sifirla( array( 'giris_jenerik_hata' => 0 ) );
@@ -341,6 +349,43 @@ $y = $rpc( 'wp.setOptions', '<param><value><struct><member><name>blog_title</nam
 dogrula( 'XML-RPC ile ayar değişikliği kapalı', false !== strpos( $y['govde'], '<int>403</int>' ), $y['govde'] );
 $y = $rpc( 'wp.getPosts', '' );
 dogrula( 'XML-RPC ile yazı okuma açık', false === strpos( $y['govde'], 'faultCode' ), $y['govde'] );
+$rpc_acik  = array( 'xmlrpc_tam_engel' => 0, 'xmlrpc_kapat' => 0 );
+$rpc_hata  = function ( $y ) {
+	return preg_match( '#<name>faultCode</name>\s*<value><int>(-?\d+)</int>#', $y['govde'], $m ) ? (int) $m[1] : 0;
+};
+$rpc_sayi  = function ( $s ) {
+	return '<param><value><int>' . (int) $s . '</int></value></param>';
+};
+$rpc_metin = function ( $ad, $deger ) {
+	return '<param><value><struct><member><name>' . $ad . '</name><value><string>' . $deger . '</string></value></member></struct></value></param>';
+};
+sifirla( $rpc_acik + array( 'ajan_yazma_limit' => 10 ) );
+$rpc( 'wp.getPosts', '' );
+$kodlar = array();
+for ( $i = 0; $i < 12; $i++ ) {
+	$kodlar[] = $rpc_hata( $rpc( 'wp.editPost', $rpc_sayi( $yazi_id ) . $rpc_metin( 'post_title', 'rpc ' . $i ) ) );
+}
+dogrula( 'Yazma freni XML-RPC\'de de 11. yazmada devreye giriyor, okuma sayılmıyor', array_merge( array_fill( 0, 10, 0 ), array( 429, 429 ) ) === $kodlar, $kodlar );
+clean_post_cache( $yazi_id );
+dogrula( 'Frenlenen XML-RPC yazması uygulanmıyor', 'rpc 9' === get_post( $yazi_id )->post_title, get_post( $yazi_id )->post_title );
+sifirla( $rpc_acik );
+$kodlar = array();
+for ( $i = 0; $i < 21; $i++ ) {
+	$kodlar[] = $rpc_hata( $rpc( 'wp.deletePost', $rpc_sayi( 99999999 ) ) );
+}
+dogrula( 'Silme freni XML-RPC\'de de çalışıyor', array_merge( array_fill( 0, 20, 404 ), array( 429 ) ) === $kodlar, $kodlar );
+sifirla( $rpc_acik );
+$y = $rpc( 'wp.newPage', $rpc_metin( 'title', 'rpc sayfa' ) );
+dogrula( 'XML-RPC ile sayfa oluşturma tek yazma sayılıyor', preg_match( '#<string>(\d+)</string>#', $y['govde'], $m ) && '1' === $wpdb->get_var( "SELECT SUM(sayi) FROM {$wpdb->prefix}wpgk_sayaclar WHERE anahtar LIKE 'ajan\_y\_%'" ), $y['govde'] );
+wp_delete_post( isset( $m[1] ) ? (int) $m[1] : 0, true );
+sifirla( $rpc_acik + array( 'ajan_politika' => 'salt_okunur' ) );
+$y = $rpc( 'wp.newComment', $rpc_sayi( $yazi_id ) . $rpc_metin( 'content', 'rpc yorum' ) );
+dogrula( 'Salt okunur: XML-RPC ile yorum yazma kapalı', 403 === $rpc_hata( $y ), $y['govde'] );
+sifirla( $rpc_acik + array( 'ajan_politika' => 'izle', 'ajan_yazma_limit' => 10 ) );
+for ( $i = 0; $i < 11; $i++ ) {
+	$y = $rpc( 'wp.editPost', $rpc_sayi( $yazi_id ) . $rpc_metin( 'post_title', 'rpc izle' ) );
+}
+dogrula( 'İzle: XML-RPC freni engellemiyor ama kaydediyor', 0 === $rpc_hata( $y ) && 1 === olay_var( 'ajan_fren' ), $y['govde'] );
 sifirla();
 $kodlar = array();
 for ( $i = 0; $i < 12; $i++ ) {
@@ -444,6 +489,9 @@ foreach ( array( "/?x=system('id')", '/?x=system(\$_GET[1])', '/?x=system(id);',
 	dogrula( "Engellendi: $yol", 403 === $y['kod'], $y['kod'] );
 }
 
+endif;
+if ( 1 !== $parca ) : // 2. parça
+
 bolum( 'Sürü koruması' );
 sifirla();
 $kodlar = array();
@@ -489,6 +537,17 @@ $y = giris( 'labadmin', $parola, $sahip, $pow );
 dogrula( 'Aynı yanıt ikinci kez kullanılamıyor', ! $y['girdi'] );
 $y = istek( '/', array( 'ip' => '45.91.1.1' ) );
 dogrula( 'Kuşatmada ziyaretçiler siteyi gezebiliyor', 200 === $y['kod'], $y['kod'] );
+foreach ( array( 3 => 0, 5 => 1 ) as $adres => $beklenen ) {
+	sifirla( array( 'suru_site_esik' => 10 ) );
+	for ( $ip = 1; $ip <= $adres; $ip++ ) {
+		$s = array( 'ip' => '45.' . ( 40 + $ip ) . '.1.1' );
+		for ( $i = 0; $i < 2; $i++ ) {
+			istek( '/?f=../../etc/passwd', $s );
+			giris( 'admin', 'yanlis' . $i, $s );
+		}
+	}
+	dogrula( "Hem saldıran hem giriş deneyen $adres adres: kuşatma " . ( $beklenen ? 'açılıyor' : 'açılmıyor' ), $beklenen === olay_var( 'suru_kusatma' ), olay_var( 'suru_kusatma' ) );
+}
 sifirla();
 for ( $i = 0; $i < 30; $i++ ) {
 	istek( '/?f=../../etc/passwd', array( 'ip' => '45.60.1.1', 'baslik' => array( 'X-Forwarded-For: 45.61.1.' . $i ) ) );
@@ -732,6 +791,28 @@ foreach ( array( 'kotu/x.php', 'kotu/alt/x.php', 'category', 'shell-lab.php' ) a
 }
 dogrula( 'Aynı adlı iki arka kapı karantinada ayrı ayrı duruyor', 2 === count( glob( $yukleme . '/wpgk-karantina/*-x.php.karantina.txt' ) ) );
 $uy = $wpdb->get_col( "SELECT mesaj FROM {$wpdb->prefix}wpgk_olaylar WHERE olay = 'uploads_php_tespit'" );
+// Karantinaya taşımanın bir dosyada başarısız olması: hedef ad, var olmayan bir klasöre çevrilir.
+foreach ( array( 'yarim' => 1, 'hic' => 2 ) as $klasor => $basarisiz ) {
+	sifirla();
+	$yaz( $klasor . '/bir.php', '<?php // Etkisiz örnek: $_GET["lab"](1)' );
+	$yaz( $klasor . '/iki.php', '<?php // Etkisiz örnek: $_GET["lab"](1)' );
+	$sayi  = 0;
+	$bozan = function ( $p ) use ( &$sayi, $basarisiz ) {
+		return ++$sayi <= $basarisiz ? 'yok/x' : $p;
+	};
+	add_filter( 'random_password', $bozan );
+	$bulgu = WPGK_File_Guard::kok_klasor_tara();
+	remove_filter( 'random_password', $bozan );
+	clearstatcache();
+	$duran = array_values( array_filter( array( 'bir.php', 'iki.php' ), function ( $d ) use ( $klasor ) { return file_exists( ABSPATH . $klasor . '/' . $d ); } ) );
+	$mesaj = implode( "\n", $wpdb->get_col( "SELECT mesaj FROM {$wpdb->prefix}wpgk_olaylar WHERE olay = 'kok_spam_klasor_tespit'" ) );
+	$adi   = array();
+	foreach ( $duran as $d ) {
+		$adi[] = false !== strpos( $mesaj, $klasor . '/' . $d );
+	}
+	$durum = wp_list_pluck( $bulgu, 'durum', 'klasor' );
+	dogrula( "Taşınamayan arka kapı adıyla bildiriliyor, klasör temiz sayılmıyor ($basarisiz/2)", $basarisiz === count( $duran ) && ! in_array( false, $adi, true ) && 'tespit' === $durum[ $klasor ], array( $duran, $mesaj, $durum ) );
+}
 dogrula( 'Form eklentisinin koruma dosyası alarm vermiyor, include eden index.php veriyor', 1 === count( $uy ) && false === strpos( $uy[0], 'cache' ), $uy );
 $k = istek( '/wp-content/uploads/wpgk-karantina/' );
 dogrula( 'Karantina klasörü dışarıya kapalı', 403 === $k['kod'], $k['kod'] );
@@ -774,16 +855,22 @@ dogrula( 'Eksik güvenilir yönetici listesi kuruldu (çoklu site)', array( $yon
 dogrula( 'Yükseltmeden sonraki ilk gün kök klasörler yalnızca bildiriliyor', (bool) get_transient( 'wpgk_kok_ilk_gun' ) );
 dogrula( 'Zamanlanmış görev yeniden kuruldu', (bool) wp_next_scheduled( 'wpgk_saatlik_tarama' ) );
 
+endif;
+
 // Temizlik.
 global $wp_filesystem;
 WP_Filesystem();
-foreach ( array( 'panel', '2024', 'eskisite', 'odeme-bildirim.php', 'kotu', 'lisansli', 'defter' ) as $ad ) {
+foreach ( array( 'panel', '2024', 'eskisite', 'odeme-bildirim.php', 'kotu', 'lisansli', 'defter', 'yarim', 'hic' ) as $ad ) {
 	$wp_filesystem->delete( ABSPATH . $ad, true );
 }
 $wp_filesystem->delete( $yukleme . '/form', true );
-$karantina_temizle();
-foreach ( array( $iyi, $kotu, $yazi_id ) as $id ) {
-	wp_delete_post( $id, true );
+if ( 1 !== $parca ) {
+	$karantina_temizle();
+}
+foreach ( array( 'iyi', 'kotu', 'yazi_id' ) as $ad ) {
+	if ( ! empty( $GLOBALS[ $ad ] ) ) {
+		wp_delete_post( $GLOBALS[ $ad ], true );
+	}
 }
 sifirla();
 bolum( '' );
