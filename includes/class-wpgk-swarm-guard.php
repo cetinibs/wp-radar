@@ -99,6 +99,10 @@ class WPGK_Swarm_Guard {
 		if ( WPGK_Logger::vekil_adresi_mi( $ip ) ) {
 			return true;
 		}
+		// Tanınan bir proxy'nin bildirdiği gerçek ziyaretçi adresi ortak değildir.
+		if ( ! isset( $_SERVER['REMOTE_ADDR'] ) || trim( sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) ) !== $ip ) {
+			return false;
+		}
 		if ( ! empty( $_SERVER['HTTP_VIA'] ) || ! empty( $_SERVER['HTTP_FORWARDED'] ) ) {
 			return true;
 		}

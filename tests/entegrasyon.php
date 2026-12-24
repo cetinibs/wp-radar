@@ -552,6 +552,33 @@ for ( $i = 0; $i < 5; $i++ ) {
 }
 $y = giris( 'LabAdmin', $parola, array( 'ip' => '104.16.1.1' ) );
 dogrula( 'Aynı adresten hedef alınan hesap yine kilitleniyor', ! $y['girdi'] );
+// Listede olmayan bir CDN (ör. barındırma firmasınınki): bütün ziyaretçiler aynı adresten görünür.
+foreach ( array( 0, 1 ) as $guven ) {
+	sifirla( array( 'proxy_guven' => $guven ) );
+	for ( $i = 0; $i < 6; $i++ ) {
+		giris( 'admin', 'yanlis', array( 'ip' => '45.71.1.1', 'baslik' => array( 'X-Forwarded-For: 45.72.1.1' ) ) );
+	}
+	$y = giris( 'labadmin', $parola, array( 'ip' => '45.71.1.1', 'baslik' => array( 'X-Forwarded-For: 45.73.1.1' ) ) );
+	dogrula( "Tanınmayan CDN arkasında saldırı başkasının girişini kapatmıyor (proxy_guven=$guven)", $y['girdi'], giris_hatasi( $y ) );
+	$y = giris( 'admin', 'yanlis', array( 'ip' => '45.71.1.1', 'baslik' => array( 'X-Forwarded-For: 45.74.1.1' ) ) );
+	dogrula( "Tanınmayan CDN arkasında hedef alınan hesap kilitli (proxy_guven=$guven)", false !== strpos( giris_hatasi( $y ), 'Çok fazla' ), giris_hatasi( $y ) );
+}
+// Tanınan proxy arkasında gerçek IP bilinir: uydurma başlık IP kilidini kaldıramaz.
+sifirla( array( 'proxy_guven' => 1 ) );
+for ( $i = 0; $i < 6; $i++ ) {
+	giris( 'deneme' . $i, 'yanlis', array( 'ip' => '45.200.0.9', 'baslik' => array( "X-Forwarded-For: 45.75.1.$i, 45.76.1.1" ) ) );
+}
+$y = giris( 'labadmin', $parola, array( 'ip' => '45.200.0.9', 'baslik' => array( 'X-Forwarded-For: 45.75.2.1, 45.76.1.1' ) ) );
+dogrula( 'Tanınan proxy arkasında uydurma başlık IP kilidini aşamıyor', ! $y['girdi'] );
+// Oran sınırı.
+$oran = array( 'oran_limit' => 1, 'oran_max' => 10, 'oran_pencere_sn' => 60 );
+foreach ( array( 'tek ziyaretçi' => array( array(), 429 ), 'tanınmayan CDN' => array( array( 'X-Forwarded-For: 45.72.1.1' ), 200 ) ) as $ad => $o ) {
+	sifirla( $oran );
+	for ( $i = 0; $i < 12; $i++ ) {
+		$y = istek( '/', array( 'ip' => '45.77.1.1', 'baslik' => $o[0] ) );
+	}
+	dogrula( "Oran sınırı: $ad", $o[1] === $y['kod'], $y['kod'] );
+}
 sifirla();
 for ( $i = 0; $i < 5; $i++ ) {
 	giris( 'labadmin', 'yanlis', array( 'ip' => '45.70.1.1' ) );

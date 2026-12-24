@@ -80,14 +80,16 @@ class WPGK_Login_Guard {
 	/**
 	 * Sayacın ve kilidin kime uygulanacağı.
 	 *
-	 * Normalde IP. Site Cloudflare arkasındaysa ve gerçek ziyaretçi IP'si çözülmüyorsa
+	 * Normalde IP. Site bir CDN arkasındaysa ve gerçek ziyaretçi IP'si çözülmüyorsa
 	 * adres bütün ziyaretçiler için ortaktır; yalnız IP'ye bakılsaydı beş hatalı deneme
-	 * herkesin girişini kapatırdı. Bu durumda kullanıcı adı da anahtara katılır. İsteğin
-	 * başlıklarına değil soket adresine bakılır, yani saldırgan bunu seçemez.
+	 * herkesin girişini kapatırdı. Bu durumda kullanıcı adı da anahtara katılır.
+	 *
+	 * Doğrudan bağlanan bir saldırgan proxy başlığı uydurarak bu duruma geçebilir; o
+	 * zaman da her hesap için aynı deneme sınırına ve kuşatma sayımına tabidir.
 	 */
 	protected function kimlik( $kullanici_adi ) {
 		$ip = WPGK_Logger::ip_al();
-		return md5( WPGK_Logger::vekil_adresi_mi( $ip ) ? $ip . '|' . WPGK_Util::kucuk_harf( trim( (string) $kullanici_adi ) ) : $ip );
+		return md5( WPGK_Swarm_Guard::ortak_adres_mi( $ip ) ? $ip . '|' . WPGK_Util::kucuk_harf( trim( (string) $kullanici_adi ) ) : $ip );
 	}
 
 	protected function kilit_anahtari( $kullanici_adi ) {

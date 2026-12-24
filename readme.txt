@@ -109,7 +109,8 @@ No. Content from trusted administrators is never blocked, only logged.
 * CHANGE: Full xmlrpc.php blocking is skipped while Jetpack is active.
 * FIX: Root folders. A folder with one suspicious file is no longer moved as a whole; only the file is moved. Text files no longer count as evidence, and no folder content is moved in the first 24 hours after activation or upgrade.
 * FIX: Ordinary searches such as "alarm system (2024)" no longer match the code injection signature.
-* FIX: Behind Cloudflare without proxy trust, five failed logins locked the login page for every visitor of the same edge address. The lock now also depends on the username in that case.
+* FIX: Behind a CDN whose visitor address is not resolved, five failed logins locked the login page for every visitor of the same edge address. The lock now also depends on the username in that case.
+* FIX: Rate limiting and automatic IP blocking no longer block a shared CDN address. A client that sends forged proxy headers can avoid these IP blocks; its malicious requests are still refused one by one.
 * FIX: X-Forwarded-For is read from the right, and CF-Connecting-IP is accepted only from Cloudflare addresses.
 * FIX: The event log stored only the first number of each IP address (for example "45"); it now stores the full address.
 * FIX: On multisite, subsites now get their own trusted-administrator list after network activation.

@@ -50,6 +50,10 @@ class WPGK_Rate_Limit {
 		if ( get_transient( $kilit_anahtar ) ) {
 			$this->reddet( $kilit );
 		}
+		// Ortak bir CDN / proxy adresini kilitlemek siteyi bütün ziyaretçilere kapatırdı.
+		if ( WPGK_Swarm_Guard::ortak_adres_mi( $ip ) ) {
+			return;
+		}
 
 		// ATOMİK sayaç (yarış koşulu olmadan): paralel isteklerle sınır atlatılamaz.
 		$sayac_anahtar = 'oran_' . $ip_md;
