@@ -106,7 +106,7 @@ No. Content from trusted administrators is never blocked, only logged.
 * FIX: PHP files inside uploads could be reached through path info (file.php/x) on some Apache setups.
 * FIX: 2FA setup no longer accepts the secret from the browser, and disabling 2FA requires a valid code.
 * FIX: False positives. Legitimate folders are no longer quarantined for their name or for using base64_decode(), root PHP files are moved only with clear evidence, guard index.php files of form plugins no longer raise alerts, and ordinary words such as "Ford Escort" no longer unpublish content.
-* FIX: False "core file changed" alerts on sites installed from the English package and switched to another language. A file must now differ from both official packages.
+* FIX: False "core file changed" alerts on sites installed from the English package and switched to another language. A file must now differ from both official packages. The one-line change that Hostinger's shared-core plan makes to wp-load.php is accepted as well.
 * CHANGE: Full xmlrpc.php blocking is skipped while Jetpack is active.
 * FIX: Root folders. A folder with one suspicious file is no longer moved as a whole; only the file is moved. Text files no longer count as evidence, and no folder content is moved in the first 24 hours after activation or upgrade.
 * FIX: Ordinary searches such as "alarm system (2024)" no longer match the code injection signature.

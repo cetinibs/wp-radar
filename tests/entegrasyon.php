@@ -836,6 +836,28 @@ remove_filter( 'locale', $turkce );
 $degisen = implode( "\n", $wpdb->get_col( "SELECT mesaj FROM {$wpdb->prefix}wpgk_olaylar WHERE olay = 'cekirdek_dosya_degisti'" ) );
 dogrula( 'Dili sonradan değişen sitede resmi İngilizce dosya değişmiş sayılmıyor', false === strpos( $degisen, 'readme.html' ), $degisen );
 dogrula( 'İki resmi pakete de uymayan çekirdek dosya bildiriliyor', false !== strpos( $degisen, 'license.txt' ), $degisen );
+// Hostinger'ın ortak çekirdekli planı: wp-load.php'de yalnızca kendi ifadesi varsa alarm yok,
+// yanında başka bir ekleme de varsa alarm var.
+$yukle  = ABSPATH . 'wp-load.php';
+$asil   = file_get_contents( $yukle );
+$ortak  = str_replace( "define( 'ABSPATH', __DIR__", "define( 'ABSPATH', defined( 'H5G_ABSPATH' ) ? H5G_ABSPATH : __DIR__", $asil );
+$ozetle = function ( $yanit, $s, $adres ) use ( $asil ) {
+	if ( false === strpos( $adres, '/core/checksums/' ) ) {
+		return $yanit;
+	}
+	return array( 'headers' => array(), 'body' => wp_json_encode( array( 'checksums' => array( 'wp-load.php' => md5( $asil ) ) ) ), 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
+};
+add_filter( 'pre_http_request', $ozetle, 10, 3 );
+$alarm = array();
+foreach ( array( $ortak, $ortak . "\n// eklenen satır\n" ) as $icerik ) {
+	sifirla();
+	file_put_contents( $yukle, $icerik );
+	WPGK_Plugin::instance()->file_guard->cekirdek_butunluk_kontrol();
+	file_put_contents( $yukle, $asil );
+	$alarm[] = olay_var( 'cekirdek_dosya_degisti' );
+}
+remove_filter( 'pre_http_request', $ozetle, 10 );
+dogrula( 'Hostinger ortak çekirdek ifadesi değişiklik sayılmıyor, yanındaki ek kod sayılıyor', $ortak !== $asil && array( 0, 1 ) === array_map( 'intval', $alarm ), $alarm );
 dogrula( 'Form eklentisinin koruma dosyası alarm vermiyor, include eden index.php veriyor', 1 === count( $uy ) && false === strpos( $uy[0], 'cache' ), $uy );
 $k = istek( '/wp-content/uploads/wpgk-karantina/' );
 dogrula( 'Karantina klasörü dışarıya kapalı', 403 === $k['kod'], $k['kod'] );

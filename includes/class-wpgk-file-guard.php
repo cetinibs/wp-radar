@@ -792,6 +792,14 @@ class WPGK_File_Guard {
 				if ( isset( $ingilizce[ $dosya ] ) && $ozet === $ingilizce[ $dosya ] ) {
 					continue;
 				}
+				// Hostinger'ın ortak çekirdekli planı wp-load.php'ye yalnızca bu ifadeyi ekler.
+				// İfade çıkarılınca dosyanın kalanı resmi özete birebir uymalıdır.
+				if ( 'wp-load.php' === $dosya ) {
+					$sade = md5( str_replace( "defined( 'H5G_ABSPATH' ) ? H5G_ABSPATH : ", '', (string) file_get_contents( $yol ) ) );
+					if ( $sade === $hash || ( isset( $ingilizce[ $dosya ] ) && $sade === $ingilizce[ $dosya ] ) ) {
+						continue;
+					}
+				}
 				if ( $degisen < $limit ) {
 					WPGK_Logger::kaydet( 'dosya', 'cekirdek_dosya_degisti', 'Çekirdek dosya resmi sürümden farklı (enjeksiyon şüphesi): ' . $dosya, 'kritik' );
 				}
