@@ -813,6 +813,29 @@ foreach ( array( 'yarim' => 1, 'hic' => 2 ) as $klasor => $basarisiz ) {
 	$durum = wp_list_pluck( $bulgu, 'durum', 'klasor' );
 	dogrula( "Taşınamayan arka kapı adıyla bildiriliyor, klasör temiz sayılmıyor ($basarisiz/2)", $basarisiz === count( $duran ) && ! in_array( false, $adi, true ) && 'tespit' === $durum[ $klasor ], array( $duran, $mesaj, $durum ) );
 }
+// İngilizce paketle kurulup dili Türkçeye çevrilmiş site: readme.html yalnızca İngilizce
+// özete uyar (alarm yok), license.txt hiçbirine uymaz (alarm var).
+sifirla();
+$turkce = function () { return 'tr_TR'; };
+$ozetler = function ( $yanit, $s, $adres ) {
+	if ( false === strpos( $adres, '/core/checksums/' ) ) {
+		return $yanit;
+	}
+	$ingilizce = false !== strpos( $adres, 'locale=en_US' );
+	$liste     = array(
+		'readme.html' => $ingilizce ? md5_file( ABSPATH . 'readme.html' ) : str_repeat( 'a', 32 ),
+		'license.txt' => str_repeat( $ingilizce ? 'b' : 'c', 32 ),
+	);
+	return array( 'headers' => array(), 'body' => wp_json_encode( array( 'checksums' => $liste ) ), 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
+};
+add_filter( 'locale', $turkce );
+add_filter( 'pre_http_request', $ozetler, 10, 3 );
+WPGK_Plugin::instance()->file_guard->cekirdek_butunluk_kontrol();
+remove_filter( 'pre_http_request', $ozetler, 10 );
+remove_filter( 'locale', $turkce );
+$degisen = implode( "\n", $wpdb->get_col( "SELECT mesaj FROM {$wpdb->prefix}wpgk_olaylar WHERE olay = 'cekirdek_dosya_degisti'" ) );
+dogrula( 'Dili sonradan değişen sitede resmi İngilizce dosya değişmiş sayılmıyor', false === strpos( $degisen, 'readme.html' ), $degisen );
+dogrula( 'İki resmi pakete de uymayan çekirdek dosya bildiriliyor', false !== strpos( $degisen, 'license.txt' ), $degisen );
 dogrula( 'Form eklentisinin koruma dosyası alarm vermiyor, include eden index.php veriyor', 1 === count( $uy ) && false === strpos( $uy[0], 'cache' ), $uy );
 $k = istek( '/wp-content/uploads/wpgk-karantina/' );
 dogrula( 'Karantina klasörü dışarıya kapalı', 403 === $k['kod'], $k['kod'] );

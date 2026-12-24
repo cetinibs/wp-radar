@@ -768,8 +768,9 @@ class WPGK_File_Guard {
 			return; // API erişilemedi; sessizce çık.
 		}
 
-		$degisen = 0;
-		$limit   = 30;
+		$degisen   = 0;
+		$limit     = 30;
+		$ingilizce = null; // Yalnızca uyuşmayan dosya çıkarsa indirilir.
 		foreach ( $checksums as $dosya => $hash ) {
 			// Kullanıcıya ait wp-content'i atla (tema/eklenti/upload meşru değişir).
 			if ( 0 === strpos( $dosya, 'wp-content/' ) ) {
@@ -779,7 +780,18 @@ class WPGK_File_Guard {
 			if ( ! file_exists( $yol ) ) {
 				continue; // Eksik isteğe bağlı dosyalar (ör. dil) için gürültü yapma.
 			}
-			if ( md5_file( $yol ) !== $hash ) {
+			$ozet = md5_file( $yol );
+			if ( $ozet !== $hash ) {
+				// Barındırıcılar çoğu kez İngilizce paketi kurup site dilini sonradan
+				// değiştirir; o durumda version.php gibi dosyalar yerel pakete uymaz
+				// ama resmi İngilizce pakete uyar. İkisine de uymayan dosya değişmiştir.
+				if ( null === $ingilizce ) {
+					$ingilizce = 'en_US' === $locale ? array() : get_core_checksums( $wp_version, 'en_US' );
+					$ingilizce = is_array( $ingilizce ) ? $ingilizce : array();
+				}
+				if ( isset( $ingilizce[ $dosya ] ) && $ozet === $ingilizce[ $dosya ] ) {
+					continue;
+				}
 				if ( $degisen < $limit ) {
 					WPGK_Logger::kaydet( 'dosya', 'cekirdek_dosya_degisti', 'Çekirdek dosya resmi sürümden farklı (enjeksiyon şüphesi): ' . $dosya, 'kritik' );
 				}
