@@ -126,7 +126,8 @@ class WPGK_Hardening {
 			$kurallar[] = '# uploads dizininde PHP/script çalıştırmayı engelle (web shell yüklemeleri etkisizleşir)';
 			$kurallar[] = '<IfModule mod_rewrite.c>';
 			$kurallar[] = 'RewriteEngine On';
-			$kurallar[] = 'RewriteRule ^wp-content/uploads/.*\.(?:php|php[0-9]|phtml|pht|phar|cgi|pl|asp|aspx|jsp)$ - [F,NC,L]';
+			// Sondaki (?:/|$): "shell.php/x" biçimindeki istek de betiği çalıştırır.
+			$kurallar[] = 'RewriteRule ^wp-content/uploads/.*\.(?:php|php[0-9]|phtml|pht|phar|cgi|pl|asp|aspx|jsp)(?:/|$) - [F,NC,L]';
 			$kurallar[] = '</IfModule>';
 		}
 

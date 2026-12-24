@@ -2,26 +2,29 @@
 
 # 🛡️ WP Radar
 
-### All-in-one WordPress security — firewall, malware & integrity scanning, login hardening, and instant alerts.
+### Open-source WordPress security — AI agent firewall, request firewall, distributed-attack defense, malware & integrity scanning, login hardening.
 
-[![Version](https://img.shields.io/badge/version-2.9.0-2271b1.svg?style=flat-square)](https://github.com/cetinibs/wp-radar/releases)
+[![Version](https://img.shields.io/badge/version-3.0.0-2271b1.svg?style=flat-square)](https://github.com/cetinibs/wp-radar/releases)
 [![WordPress](https://img.shields.io/badge/WordPress-5.0%2B-21759b.svg?style=flat-square&logo=wordpress&logoColor=white)](https://wordpress.org/)
 [![PHP](https://img.shields.io/badge/PHP-7.0%2B-777bb4.svg?style=flat-square&logo=php&logoColor=white)](https://www.php.net/)
 [![License](https://img.shields.io/badge/license-GPL--2.0-2ea44f.svg?style=flat-square)](LICENSE)
 
-*Tested across 20 live production sites · zero external dependencies for core protection*
+*Integration-tested on WordPress 7.0.1 and 7.0.3 · no external service needed for core protection*
 
 </div>
 
 ---
 
-WP Radar is a defensive, all-in-one security plugin that hardens WordPress against the attacks sites actually face: automated login brute-forcing, vulnerability probing, malicious uploads, SEO-spam injection, and privilege escalation. It works as an early-stage request firewall, backed by scheduled integrity and malware scans, and tells you the moment something matters — **the site stays open to legitimate visitors worldwide; only attacks and suspicious behaviour are blocked.**
+WP Radar is a defensive, all-in-one security plugin that hardens WordPress against the attacks sites actually face: automated login brute-forcing, vulnerability probing, malicious uploads, SEO-spam injection, privilege escalation, and over-privileged AI agents. It works as a request firewall inside WordPress, backed by scheduled integrity and malware scans, and tells you the moment something matters — **the site stays open to legitimate visitors worldwide; only attacks and suspicious behaviour are blocked.**
 
 ## ✨ Why WP Radar
 
 | | |
 |---|---|
-| 🔥 **Real firewall** | Request-signature WAF stops injection, traversal, web shells, and bots before WordPress loads |
+| 🤖 **AI agent firewall** | Agents get content access, not the whole admin account: no user, settings, plugin, or theme changes |
+| 🐝 **Swarm defense** | Sees attacks spread over many IPs, and asks login browsers for a small calculation while one is running |
+| 🩹 **Virtual patches** | Covers known, exploited vulnerabilities until the site is updated |
+| 🔥 **Request firewall** | Signature rules stop injection, traversal, web shells, and bots early in the WordPress request |
 | 🧠 **Behaviour-based blocking** | Bad IPs are blocked by what they *do*, not where they're from — no geo-walls, no blocked customers |
 | 🔐 **Login hardening** | Two-factor auth (TOTP), CAPTCHA, brute-force lockouts, and IP allow/block lists |
 | 🧬 **Malware & integrity** | Web-shell detection, WordPress.org checksum verification, and optional VirusTotal / WPScan lookups |
@@ -29,6 +32,41 @@ WP Radar is a defensive, all-in-one security plugin that hardens WordPress again
 | 🪶 **Self-contained** | Core protection needs no paid feeds or external services |
 
 ## 🧩 Modules
+
+<details open>
+<summary><b>🤖 AI agent firewall</b></summary>
+
+- Least privilege for every client that signs in with an application password, across REST, batch requests, XML-RPC, the Abilities API, and MCP
+- Policies: `izle` (monitor), `korumali` (protected, default), `salt_okunur` (read-only)
+- Write and delete brakes per agent, audit trail, and an alert for every new application password
+- Outgoing prompts of the WordPress AI client are stopped when they contain secrets (wp-config keys, provider keys, password hashes); prompts triggered by visitors are limited
+- Comments that try to give instructions to AI models are held for moderation
+- Optional: block AI training bots or list them in `robots.txt`
+
+**Limits:** an agent working inside an administrator's own browser session looks like the administrator. JWT/OAuth clients are recognized only on MCP endpoints or when they identify themselves as an AI client. The firewall reduces what a tricked agent can do; it cannot prevent prompt injection itself.
+
+</details>
+
+<details>
+<summary><b>🐝 Distributed-attack (swarm) protection</b></summary>
+
+- Counts attacks per IP, per network block, and for the whole site
+- An attacking network block loses the login page, not the site
+- Siege mode: the login form requires a proof-of-work answer, calculated by the browser, usable once
+- Addresses of proxies and CDNs that are not configured as trusted are not blocked as a whole
+
+</details>
+
+<details>
+<summary><b>🩹 Virtual patches</b></summary>
+
+- CVE-2026-63030 (REST batch route confusion), CVE-2026-60137 (`author__not_in` SQL injection), CVE-2026-64638 (HTML in login errors): tested against a vulnerable WordPress 7.0.1
+- Slider Revolution and Betheme file actions limited to administrators (CVE-2026-6692, CVE-2026-6261, CVE-2026-6262): written from the public advisories, **not tested against the commercial code**
+- Daily check against the WordPress.org list of insecure versions
+
+A virtual patch buys time. Update WordPress, plugins, and themes.
+
+</details>
 
 <details open>
 <summary><b>🔐 Authentication & login</b></summary>
@@ -59,7 +97,7 @@ WP Radar is a defensive, all-in-one security plugin that hardens WordPress again
 - Detects web shells and executable files in `uploads/` and the web root (tuned, low false positives)
 - Core file-integrity verification against official WordPress.org checksums
 - Content-aware change analysis for `.htaccess` / `wp-config.php` (ignores legit host PHP-handler directives)
-- Evidence-based detection and removal of SEO-spam / doorway folders
+- Evidence-based quarantine of backdoor files and SEO-spam folders; nothing is deleted, and folders are only reported in the first 24 hours
 - Disables the dashboard file editor, protects sensitive files, blocks directory listing
 
 </details>
@@ -97,6 +135,10 @@ WP Radar is a defensive, all-in-one security plugin that hardens WordPress again
 ## ⚙️ Configuration
 
 Everything is managed from the **WP Radar** admin page — a card-based dashboard showing active modules, recent critical/warning counts, and last scan time. Toggle protection layers, set the brute-force and rate-limit thresholds, manage the trusted-admin and IP lists, and add optional VirusTotal / WPScan keys. Per-user two-factor setup lives under **WP Radar → 2FA**.
+
+## 🧪 Tests
+
+`tests/` holds integration tests that attack a disposable WordPress over HTTP, first without and then with the plugin. See [`tests/README.md`](tests/README.md). They are not included in the plugin package.
 
 ## 🔒 Security & responsible use
 

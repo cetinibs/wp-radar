@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       CK Radar Security
  * Plugin URI:        https://github.com/cetinibs/wp-radar
- * Description:        Comprehensive WordPress security: brute-force/login protection, security headers and hardening, core file integrity, exploit/intrusion blocking, unauthorized user and root-folder detection, and malicious link / SEO-spam cleanup.
- * Version:           2.9.0
+ * Description:        Comprehensive WordPress security: brute-force/login protection, security headers and hardening, core file integrity, exploit/intrusion blocking, AI agent firewall, distributed-attack (swarm) protection, unauthorized user and root-folder detection, and malicious link / SEO-spam cleanup.
+ * Version:           3.0.0
  * Requires at least: 5.0
  * Requires PHP:      7.0
  * Author:            Çetin Kaya
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Doğrudan erişim engellendi.
 }
 
-define( 'WPGK_VERSION', '2.9.0' );
+define( 'WPGK_VERSION', '3.0.0' );
 define( 'WPGK_FILE', __FILE__ );
 define( 'WPGK_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WPGK_URL', plugin_dir_url( __FILE__ ) );
@@ -35,6 +35,10 @@ require_once WPGK_DIR . 'includes/class-wpgk-content-guard.php';
 require_once WPGK_DIR . 'includes/class-wpgk-exploit-guard.php';
 require_once WPGK_DIR . 'includes/class-wpgk-login-guard.php';
 require_once WPGK_DIR . 'includes/class-wpgk-hardening.php';
+require_once WPGK_DIR . 'includes/class-wpgk-virtual-patch.php';
+require_once WPGK_DIR . 'includes/class-wpgk-ai-guard.php';
+require_once WPGK_DIR . 'includes/class-wpgk-agent-firewall.php';
+require_once WPGK_DIR . 'includes/class-wpgk-swarm-guard.php';
 require_once WPGK_DIR . 'includes/class-wpgk-admin.php';
 require_once WPGK_DIR . 'includes/class-wpgk-plugin.php';
 
@@ -109,6 +113,24 @@ function wpgk_varsayilan_ayarlar() {
 		'oto_engel_esik'          => 20,
 		'oto_engel_pencere_dk'    => 60,
 		'oto_engel_sure_dk'       => 60,
+		// Bilinen açıklar için sanal yama + anahtarsız günlük sürüm denetimi.
+		'sanal_yama'              => 1,
+		'surum_denetimi'          => 1,
+		// AI ajan güvenlik duvarı. Politika: izle | korumali | salt_okunur.
+		'ajan_duvari'             => 1,
+		'ajan_politika'           => 'korumali',
+		'ajan_yazma_limit'        => 120,
+		'ai_istem_koru'           => 1,
+		'ai_mcp_koru'             => 1,
+		'ai_hassas_koru'          => 1,
+		'ai_yorum_enjeksiyon'     => 1,
+		// İçerik politikası, güvenlik değil: AI görünürlüğünü etkileyebileceği için kapalı.
+		'ai_robots'               => 0,
+		'ai_egitim_engelle'       => 0,
+		// Dağıtık saldırı (ajan sürüsü / botnet) koruması.
+		'suru_koruma'             => 1,
+		'suru_blok_esik'          => 25,
+		'suru_site_esik'          => 30,
 		// Zafiyet taraması (WPScan) — varsayılan kapalı.
 		'vuln_tarama'             => 0,
 		'wpscan_token'            => '',
@@ -139,28 +161,43 @@ function wpgk_etkinlestir() {
 		update_option( 'wpgk_ayarlar', array_merge( wpgk_varsayilan_ayarlar(), (array) $mevcut ) );
 	}
 
-	// Kurulum anındaki yöneticileri "güvenilir" olarak kilitle.
-	if ( false === get_option( 'wpgk_guvenilir_adminler' ) ) {
-		$adminler = get_users( array( 'role' => 'administrator', 'fields' => array( 'ID' ) ) );
-		$ids      = wp_list_pluck( $adminler, 'ID' );
-		add_option( 'wpgk_guvenilir_adminler', array_map( 'intval', $ids ) );
-	}
-
+	wpgk_guvenilir_listeyi_kur();
 	WPGK_Logger::tablo_olustur();
 	WPGK_File_Guard::baseline_olustur();
 	WPGK_Hardening::htaccess_yaz();
 	update_option( 'wpgk_surum', WPGK_VERSION );
+	wpgk_gorevleri_planla();
 
+	set_transient( 'wpgk_kok_ilk_gun', 1, DAY_IN_SECONDS );
+	WPGK_File_Guard::kok_klasor_tara();
+}
+register_activation_hook( __FILE__, 'wpgk_etkinlestir' );
+
+/**
+ * Kurulum anındaki yöneticileri (liste yoksa) "güvenilir" olarak kaydeder.
+ *
+ * Çoklu sitede etkinleştirme kancası yalnızca bir sitede çalışır; diğer siteler
+ * bu listeyi sürüm denetiminde kurar. Liste olmasaydı bütün yöneticileri
+ * yetkisiz sayılırdı.
+ */
+function wpgk_guvenilir_listeyi_kur() {
+	if ( false === get_option( 'wpgk_guvenilir_adminler' ) ) {
+		$adminler = get_users( array( 'role' => 'administrator', 'fields' => array( 'ID' ) ) );
+		add_option( 'wpgk_guvenilir_adminler', array_map( 'intval', wp_list_pluck( $adminler, 'ID' ) ) );
+	}
+}
+
+/**
+ * Zamanlanmış görevleri (yoksa) kurar.
+ */
+function wpgk_gorevleri_planla() {
 	if ( ! wp_next_scheduled( 'wpgk_gunluk_tarama' ) ) {
 		wp_schedule_event( time(), 'daily', 'wpgk_gunluk_tarama' );
 	}
 	if ( ! wp_next_scheduled( 'wpgk_saatlik_tarama' ) ) {
 		wp_schedule_event( time(), 'hourly', 'wpgk_saatlik_tarama' );
 	}
-
-	WPGK_File_Guard::kok_klasor_tara();
 }
-register_activation_hook( __FILE__, 'wpgk_etkinlestir' );
 
 /**
  * Devre dışı bırakma: zamanlanmış görevleri ve .htaccess kurallarını temizler.

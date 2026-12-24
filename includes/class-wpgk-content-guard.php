@@ -69,6 +69,11 @@ class WPGK_Content_Guard {
 		add_filter( 'pre_update_option_home', array( $this, 'site_adresi_koru' ), 10, 2 );
 		add_filter( 'pre_update_option_siteurl', array( $this, 'site_adresi_koru' ), 10, 2 );
 
+		// Seçenek güncelleme açıklarının klasik ikinci adımı: kaydı aç, varsayılan
+		// rolü yönetici yap, kendini yönetici olarak kaydet.
+		add_filter( 'pre_update_option_users_can_register', array( $this, 'kayit_ayari_koru' ), 10, 3 );
+		add_filter( 'pre_update_option_default_role', array( $this, 'kayit_ayari_koru' ), 10, 3 );
+
 		// Sızıntı sonrası gizli/spam link enjeksiyonu için günlük + saatlik tarama
 		// (saatlik: enjekte edilen doorway içerik yayında uzun süre kalmasın).
 		add_action( 'wpgk_gunluk_tarama', array( $this, 'gizli_link_tara' ) );
@@ -107,18 +112,46 @@ class WPGK_Content_Guard {
 	}
 
 	/**
-	 * Dışarıdan kullanım için: metinde spam anahtar kelimesi var mı?
+	 * Üyelik kaydını açmayı ve varsayılan rolü değiştirmeyi güvenilir yöneticiye
+	 * (veya WP-CLI'ye) bırakır. Kaydı kapatmak her zaman serbesttir.
 	 */
-	public static function metinde_spam_var_mi( $metin, &$eslesme = '' ) {
+	public function kayit_ayari_koru( $yeni, $eski, $secenek ) {
+		$ayarlar = get_option( 'wpgk_ayarlar', array() );
+		if ( empty( $ayarlar['kullanici_korumasi'] ) || (string) $yeni === (string) $eski
+			|| ( 'users_can_register' === $secenek && empty( $yeni ) )
+			|| ( defined( 'WP_CLI' ) && WP_CLI ) || $this->guvenilir_admin_mi() ) {
+			return $yeni;
+		}
+		WPGK_Logger::kaydet( 'kullanici', 'kayit_ayari_kacirma', sprintf( 'Yetkisiz üyelik ayarı değişikliği engellendi: %s → %s', $secenek, is_scalar( $yeni ) ? $yeni : '?' ), 'kritik' );
+		return $eski;
+	}
+
+	/**
+	 * Günlük dilde de geçen kalıplar: "Ford Escort", "kart slotu", "adult patients".
+	 * Tek başlarına spam kanıtı değildir.
+	 */
+	protected static function zayif_kaliplar() {
+		return array( 'bet', 'betting', 'slot', 'poker', 'rulet', 'jackpot', 'gambling', 'adult', 'sex', 'seks', 'escort', 'erotik', 'xxx', 'viagra', 'cialis', 'link alternatif', 'serial key' );
+	}
+
+	/**
+	 * Metindeki spam kanıtının gücü.
+	 *
+	 * İçeriği yayından kaldırmak, bağlantı silmek ya da yorumu reddetmek için güçlü
+	 * kanıt (2) aranır: ya yalnızca spam'de geçen bir kalıp ya da en az üç farklı
+	 * zayıf kalıp. Zayıf kanıt (1) yalnızca günlüğe yazılır.
+	 *
+	 * @return int 0 yok, 1 zayıf, 2 güçlü.
+	 */
+	public static function spam_gucu( $metin, &$eslesme = '' ) {
 		$regex = self::regex();
-		if ( false === $regex ) {
-			return false;
+		if ( false === $regex || ! preg_match_all( $regex, wp_strip_all_tags( (string) $metin ), $m ) ) {
+			return 0;
 		}
-		if ( preg_match( $regex, wp_strip_all_tags( (string) $metin ), $m ) ) {
-			$eslesme = isset( $m[1] ) ? $m[1] : '';
-			return true;
-		}
-		return false;
+		$bulunan = array_unique( array_map( array( 'WPGK_Util', 'kucuk_harf' ), $m[1] ) );
+		$guclu   = array_diff( $bulunan, self::zayif_kaliplar() );
+		$eslesme = $guclu ? reset( $guclu ) : implode( ', ', array_slice( $bulunan, 0, 3 ) );
+		return ( $guclu || count( $bulunan ) >= 3 ) ? 2 : 1;
 	}
 
 	/**
@@ -149,7 +182,7 @@ class WPGK_Content_Guard {
 			return true;
 		}
 		// 2) Spam anahtar kelimesi (href veya bağlantı metni).
-		if ( self::metinde_spam_var_mi( $href . ' ' . $ic_metin ) ) {
+		if ( 2 === self::spam_gucu( $href . ' ' . $ic_metin ) ) {
 			return true;
 		}
 		// 3) Kara liste domain.
@@ -225,22 +258,6 @@ class WPGK_Content_Guard {
 	}
 
 	/**
-	 * Metinde yasaklı kalıp var mı? Eşleşeni $eslesme'ye yazar.
-	 */
-	protected function spam_iceriyor_mu( $metin, &$eslesme = '' ) {
-		$regex = self::regex();
-		if ( false === $regex ) {
-			return false;
-		}
-		$metin = wp_strip_all_tags( (string) $metin );
-		if ( preg_match( $regex, $metin, $m ) ) {
-			$eslesme = isset( $m[1] ) ? $m[1] : '';
-			return true;
-		}
-		return false;
-	}
-
-	/**
 	 * Metin bir bağlantı içeriyor mu? (http(s):// veya <a href)
 	 */
 	protected function link_iceriyor_mu( $metin ) {
@@ -285,12 +302,12 @@ class WPGK_Content_Guard {
 		$birlesik = $baslik . ' ' . $icerik;
 
 		$eslesme = '';
-		$spam    = $this->spam_iceriyor_mu( $birlesik, $eslesme );
+		$spam    = self::spam_gucu( $birlesik, $eslesme );
 		$link    = $this->link_iceriyor_mu( $icerik );
 		$gizli   = $this->gizli_link_iceriyor_mu( $icerik );
 
-		// Engelleme koşulu: spam kelime + bağlantı birlikte, ya da gizli link.
-		$engelle = ( $spam && $link ) || $gizli;
+		// Engelleme koşulu: güçlü spam kanıtı + bağlantı birlikte, ya da gizli link.
+		$engelle = ( 2 === $spam && $link ) || $gizli;
 
 		if ( ! $spam && ! $gizli ) {
 			return $data; // Temiz.
@@ -311,8 +328,8 @@ class WPGK_Content_Guard {
 				'kritik'
 			);
 		} else {
-			// Link yok, sadece kelime: engelleme, kaydet.
-			WPGK_Logger::kaydet( 'icerik', 'icerik_kelime_uyari', 'İçerikte spam anahtar kelimesi (link yok): ' . $eslesme, 'uyari' );
+			// Bağlantı yok ya da kelime tek başına kanıt değil: engelleme, kaydet.
+			WPGK_Logger::kaydet( 'icerik', 'icerik_kelime_uyari', 'İçerikte spam olabilecek kelime (engellenmedi): ' . $eslesme, 'bilgi' );
 		}
 
 		return $data;
@@ -336,7 +353,7 @@ class WPGK_Content_Guard {
 		$yazar  = isset( $commentdata['comment_author_url'] ) ? $commentdata['comment_author_url'] : '';
 
 		$eslesme = '';
-		$spam    = $this->spam_iceriyor_mu( $icerik . ' ' . $yazar, $eslesme );
+		$spam    = 2 === self::spam_gucu( $icerik . ' ' . $yazar, $eslesme );
 		$link    = $this->link_iceriyor_mu( $icerik ) || ( '' !== trim( (string) $yazar ) );
 		$gizli   = $this->gizli_link_iceriyor_mu( $icerik );
 
@@ -367,7 +384,7 @@ class WPGK_Content_Guard {
 		}
 
 		$eslesme = '';
-		if ( $this->spam_iceriyor_mu( $yeni, $eslesme ) ) {
+		if ( 2 === self::spam_gucu( $yeni, $eslesme ) ) {
 			WPGK_Logger::kaydet( 'icerik', 'secenek_spam_engellendi', 'Seçenek değişikliği reddedildi. Kalıp: ' . $eslesme, 'kritik' );
 			return $eski; // Eski değeri koru.
 		}
@@ -409,12 +426,12 @@ class WPGK_Content_Guard {
 		foreach ( $yazilar as $yazi ) {
 			$birlesik = $yazi->post_title . ' ' . $yazi->post_content;
 			$eslesme  = '';
-			$spam     = $this->spam_iceriyor_mu( $birlesik, $eslesme );
+			$spam     = 2 === self::spam_gucu( $birlesik, $eslesme );
 			$link     = $this->link_iceriyor_mu( $yazi->post_content );
 			$gizli    = $this->gizli_link_iceriyor_mu( $yazi->post_content );
 			// Başlıkta spam kalıbı varsa link şartı aranmaz: doorway başlıkları
 			// ("... slot gacor ...") tek başına yeterli kanıttır.
-			$baslik_spam = '' !== $yazi->post_title && $this->spam_iceriyor_mu( $yazi->post_title, $eslesme );
+			$baslik_spam = '' !== $yazi->post_title && 2 === self::spam_gucu( $yazi->post_title, $eslesme );
 
 			if ( ! ( ( $spam && $link ) || $gizli || $baslik_spam ) ) {
 				continue;

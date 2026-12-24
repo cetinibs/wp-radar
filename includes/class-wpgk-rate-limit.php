@@ -72,15 +72,6 @@ class WPGK_Rate_Limit {
 	 * İsteği 429 ile sonlandırır (Retry-After başlığıyla).
 	 */
 	protected function reddet( $kilit_dk ) {
-		if ( ! headers_sent() ) {
-			status_header( 429 );
-			nocache_headers();
-			header( 'Retry-After: ' . ( (int) $kilit_dk * 60 ) );
-		}
-		wp_die(
-			esc_html__( 'Çok fazla istek gönderdiniz. Lütfen bir süre sonra tekrar deneyin.', 'ck-radar-security' ),
-			esc_html__( 'Hız Sınırı', 'ck-radar-security' ),
-			array( 'response' => 429 )
-		);
+		WPGK_Util::engel_yaniti( 429, __( 'Çok fazla istek gönderdiniz. Lütfen bir süre sonra tekrar deneyin.', 'ck-radar-security' ), (int) $kilit_dk * MINUTE_IN_SECONDS );
 	}
 }
