@@ -56,28 +56,10 @@ class WPGK_Login_Security {
 	}
 
 	/**
-	 * Bir IP, verilen kurala (tam IP veya IPv4 CIDR) uyuyor mu?
+	 * Bir IP, verilen kurala (tam IP ya da IPv4/IPv6 CIDR) uyuyor mu?
 	 */
 	public static function ip_eslesir_mi( $ip, $kural ) {
-		if ( $ip === $kural ) {
-			return true;
-		}
-		// IPv4 CIDR (ör. 203.0.113.0/24).
-		if ( false !== strpos( $kural, '/' ) && false !== strpos( $ip, '.' ) ) {
-			list( $alt, $bit ) = array_pad( explode( '/', $kural, 2 ), 2, '32' );
-			$bit = (int) $bit;
-			if ( $bit < 0 || $bit > 32 || false === filter_var( $alt, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) {
-				return false;
-			}
-			$ip_uzun  = ip2long( $ip );
-			$alt_uzun = ip2long( $alt );
-			if ( false === $ip_uzun || false === $alt_uzun ) {
-				return false;
-			}
-			$maske = 0 === $bit ? 0 : ( -1 << ( 32 - $bit ) ) & 0xFFFFFFFF;
-			return ( $ip_uzun & $maske ) === ( $alt_uzun & $maske );
-		}
-		return false;
+		return WPGK_Util::ip_agda_mi( $ip, $kural );
 	}
 
 	/**
@@ -133,13 +115,7 @@ class WPGK_Login_Security {
 	 * İsteği 403 ile sonlandırır.
 	 */
 	protected function engelle( $mesaj ) {
-		status_header( 403 );
-		nocache_headers();
-		wp_die(
-			esc_html( $mesaj ),
-			esc_html__( 'Erişim Engellendi', 'ck-radar-security' ),
-			array( 'response' => 403 )
-		);
+		WPGK_Util::engel_yaniti( 403, $mesaj );
 	}
 
 	/* ===================== GİRİŞ FORMU ALANLARI ===================== */
@@ -180,7 +156,7 @@ class WPGK_Login_Security {
 		if ( 'POST' !== ( isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '' ) ) {
 			return $user;
 		}
-		if ( empty( $_POST['log'] ) && empty( $_POST['pwd'] ) ) {
+		if ( ! isset( $_POST['log'] ) && ! isset( $_POST['pwd'] ) ) {
 			return $user; // Giriş gönderimi değil.
 		}
 
@@ -359,8 +335,20 @@ class WPGK_Login_Security {
 		}
 		$uid = get_current_user_id();
 
-		// Devre dışı bırak.
+		// Devre dışı bırak. Geçerli bir kod gerekir: aksi halde açık kalmış bir oturumu
+		// ele geçiren kişi ikinci faktörü tek tıkla kaldırabilirdi.
 		if ( isset( $_POST['wpgk_2fa_kapat'] ) ) {
+			$kod     = isset( $_POST['wpgk_2fa_dogrula'] ) ? sanitize_text_field( wp_unslash( $_POST['wpgk_2fa_dogrula'] ) ) : '';
+			$sayac   = '2fa_kapat_' . $uid;
+			$gecerli = WPGK_Logger::sayac_oku( $sayac ) < 5
+				&& self::totp_dogrula( (string) get_user_meta( $uid, self::META_SECRET, true ), $kod, $uid );
+			if ( ! $gecerli ) {
+				WPGK_Logger::sayac_arttir( $sayac, 15 * MINUTE_IN_SECONDS );
+				WPGK_Logger::kaydet( 'giris', '2fa_kapatma_hatasi', 'Geçersiz kodla 2FA kapatma denemesi reddedildi.', 'uyari' );
+				set_transient( 'wpgk_2fa_mesaj_' . $uid, 'hata', 30 );
+				wp_safe_redirect( admin_url( 'admin.php?page=wpgk-2fa' ) );
+				exit;
+			}
 			delete_user_meta( $uid, self::META_AKTIF );
 			delete_user_meta( $uid, self::META_SECRET );
 			delete_user_meta( $uid, self::META_SON_ADIM );
@@ -370,18 +358,23 @@ class WPGK_Login_Security {
 		}
 
 		// Etkinleştirmeyi onayla: bekleyen gizli anahtarı doğrulama koduyla aktive et.
-		$secret = isset( $_POST['wpgk_2fa_secret'] ) ? preg_replace( '/[^A-Z2-7]/', '', strtoupper( wp_unslash( $_POST['wpgk_2fa_secret'] ) ) ) : '';
-		$kod    = isset( $_POST['wpgk_2fa_dogrula'] ) ? wp_unslash( $_POST['wpgk_2fa_dogrula'] ) : '';
+		// Anahtar formdan değil sunucudaki bekleyen kayıttan okunur; 2FA zaten etkinse
+		// bu yolla değiştirilemez.
+		if ( self::kullanici_2fa_aktif( $uid ) ) {
+			return;
+		}
+		$secret = (string) get_transient( 'wpgk_2fa_bekleyen_' . $uid );
+		$kod    = isset( $_POST['wpgk_2fa_dogrula'] ) ? sanitize_text_field( wp_unslash( $_POST['wpgk_2fa_dogrula'] ) ) : '';
 		// Yeni kayıt: eski replay sayacını temizle, sonra doğrula. $uid geçilir ki
 		// kurulumda kullanılan kod girişte tekrar oynatılamasın.
 		delete_user_meta( $uid, self::META_SON_ADIM );
 		if ( $secret && self::totp_dogrula( $secret, $kod, $uid ) ) {
 			update_user_meta( $uid, self::META_SECRET, $secret );
 			update_user_meta( $uid, self::META_AKTIF, '1' );
+			delete_transient( 'wpgk_2fa_bekleyen_' . $uid );
 			set_transient( 'wpgk_2fa_mesaj_' . $uid, 'aktif', 30 );
 		} else {
 			set_transient( 'wpgk_2fa_mesaj_' . $uid, 'hata', 30 );
-			set_transient( 'wpgk_2fa_bekleyen_' . $uid, $secret, 10 * MINUTE_IN_SECONDS );
 		}
 		wp_safe_redirect( admin_url( 'admin.php?page=wpgk-2fa' ) );
 		exit;
@@ -429,6 +422,7 @@ class WPGK_Login_Security {
 				<p><strong><?php echo esc_html( $user->user_login ); ?></strong> hesabı için iki faktörlü doğrulama <span style="color:#00782b;font-weight:600;">etkin</span>.</p>
 				<form method="post">
 					<?php wp_nonce_field( 'wpgk_2fa_kur', 'wpgk_2fa_nonce' ); ?>
+					<input type="text" name="wpgk_2fa_dogrula" inputmode="numeric" autocomplete="one-time-code" placeholder="6 haneli kod" class="regular-text" style="max-width:160px;" required />
 					<?php submit_button( '2FA\'yı Devre Dışı Bırak', 'delete', 'wpgk_2fa_kapat', false ); ?>
 				</form>
 			<?php else : ?>
@@ -441,7 +435,6 @@ class WPGK_Login_Security {
 					<li>Uygulamanın ürettiği 6 haneli kodu girip onaylayın:
 						<form method="post" style="margin-top:8px;">
 							<?php wp_nonce_field( 'wpgk_2fa_kur', 'wpgk_2fa_nonce' ); ?>
-							<input type="hidden" name="wpgk_2fa_secret" value="<?php echo esc_attr( $secret ); ?>" />
 							<input type="text" name="wpgk_2fa_dogrula" inputmode="numeric" autocomplete="one-time-code" placeholder="6 haneli kod" class="regular-text" style="max-width:160px;" />
 							<?php submit_button( 'Etkinleştir', 'primary', 'wpgk_2fa_etkinlestir', false ); ?>
 						</form>

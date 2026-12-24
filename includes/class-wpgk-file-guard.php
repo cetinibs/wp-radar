@@ -12,8 +12,17 @@ class WPGK_File_Guard {
 
 	const BASELINE_OPSIYON = 'wpgk_dosya_baseline';
 
-	/** Web shell / gizlenmiş kod imzaları. */
-	const SHELL_IMZA = '/<\?php|<\?=|eval\s*\(\s*\$|base64_decode\s*\(|gzinflate\s*\(|str_rot13\s*\(|gzuncompress\s*\(|assert\s*\(\s*\$|system\s*\(|shell_exec\s*\(|passthru\s*\(|preg_replace\s*\(\s*["\'].*\/e|create_function\s*\(/i';
+	/**
+	 * İstekten gelen veriyi çalıştıran kod: meşru bir uygulamada bulunmaz, dosyayı
+	 * taşımak için yeterli kanıttır.
+	 */
+	const ISTEK_IMZA = '/\b(eval|assert|system|shell_exec|passthru|exec|popen|proc_open)\s*\(\s*@?\$_(GET|POST|REQUEST|COOKIE)|\$_(GET|POST|REQUEST|COOKIE)\[[^\]]*\]\(/i';
+
+	/**
+	 * Yukarıdakine ek olarak gizlenmiş kodu çalıştırma. Kök klasörlerde tek başına
+	 * taşıma nedeni değildir: ticari yazılımların lisans koruması da böyle görünür.
+	 */
+	const KANIT_IMZA = '/\b(eval|assert)\s*\(\s*@?(\$_(GET|POST|REQUEST|COOKIE|SERVER)|base64_decode|gzinflate|str_rot13|gzuncompress|gzdecode|strrev)|\b(system|shell_exec|passthru|exec|popen|proc_open)\s*\(\s*@?\$_(GET|POST|REQUEST|COOKIE)|\$_(GET|POST|REQUEST|COOKIE)\s*\[[^\]]*\]\s*\(/i';
 
 	/**
 	 * Backdoor/web shell DAVRANIŞ imzaları — salt "<?php" açılış etiketini yakalamaz,
@@ -210,10 +219,12 @@ class WPGK_File_Guard {
 			$icerik  = @file_get_contents( $dosya, false, null, 0, 65536 );
 			$zararli = ( false !== $icerik && preg_match( self::BACKDOOR_IMZA, $icerik ) );
 
-			if ( $zararli && $otomatik && self::karantinaya_al( $dosya ) ) {
+			// Taşımak için kesin kanıt aranır: yalnızca base64_decode() ya da dosya yükleme
+			// kullanan bir ödeme bildirimi / form dosyası yerinde kalır, bildirilir.
+			if ( $zararli && $otomatik && self::kesin_arka_kapi_mi( $icerik ) && self::karantinaya_al( $dosya ) ) {
 				WPGK_Logger::kaydet( 'dosya', 'root_php_karantina', 'Root dizinindeki backdoor karantinaya alındı ve çalıştırılamaz hale getirildi: ' . $ad, 'kritik' );
 			} elseif ( $zararli ) {
-				WPGK_Logger::kaydet( 'dosya', 'supheli_root_php', 'Root dizininde ZARARLI (web shell imzalı) PHP dosyası: ' . $ad . ' — derhal kaldırın.', 'kritik' );
+				WPGK_Logger::kaydet( 'dosya', 'supheli_root_php', 'Root dizininde arka kapılarda görülen işlevleri kullanan PHP dosyası: ' . $ad . ' — tanımıyorsanız kaldırın.', 'kritik' );
 			} else {
 				// Backdoor davranış imzası YOK: hosting yer tutucusu (ör. Hostinger'ın
 				// default.php'si) veya meşru özel dosya olabilir. Kritik e-posta
@@ -221,6 +232,15 @@ class WPGK_File_Guard {
 				WPGK_Logger::kaydet( 'dosya', 'supheli_root_php', 'Root dizininde beklenmeyen PHP dosyası: ' . $ad . ' (backdoor imzası bulunamadı; hosting yer tutucusu veya meşru dosya olabilir, inceleyin).', 'uyari' );
 			}
 		}
+	}
+
+	/**
+	 * İçerik, istekten gelen ya da gizlenmiş kodu çalıştırıyor mu?
+	 */
+	protected static function kesin_arka_kapi_mi( $icerik ) {
+		return preg_match( self::KANIT_IMZA, $icerik )
+			|| ( preg_match( '/\b(eval|assert|create_function)\s*\(\s*[@$]/i', $icerik )
+				&& preg_match( '/base64_decode|gzinflate|str_rot13|gzuncompress|gzdecode|strrev|\$_(GET|POST|REQUEST|COOKIE)/i', $icerik ) );
 	}
 
 	/**
@@ -250,7 +270,8 @@ class WPGK_File_Guard {
 		}
 
 		$damga = gmdate( 'Ymd-His' );
-		$hedef = $kdir . '/' . $damga . '-' . basename( $yol ) . '.karantina.txt';
+		// Rastgele ek: aynı saniyede taşınan aynı adlı iki dosya birbirini ezmesin.
+		$hedef = $kdir . '/' . $damga . '-' . wp_generate_password( 6, false ) . '-' . basename( $yol ) . '.karantina.txt';
 
 		$tasindi = @rename( $yol, $hedef );
 		if ( ! $tasindi ) {
@@ -356,7 +377,9 @@ class WPGK_File_Guard {
 		}
 
 		$iter = new RecursiveIteratorIterator(
-			new RecursiveDirectoryIterator( $upload['basedir'], FilesystemIterator::SKIP_DOTS )
+			new RecursiveDirectoryIterator( $upload['basedir'], FilesystemIterator::SKIP_DOTS ),
+			RecursiveIteratorIterator::LEAVES_ONLY,
+			RecursiveIteratorIterator::CATCH_GET_CHILD // Okunamayan tek bir klasör taramayı durdurmasın.
 		);
 
 		// Gerçekten sunucuda çalıştırılabilen script uzantıları (.htaccess HARİÇ; o bir yapılandırma dosyasıdır).
@@ -397,6 +420,10 @@ class WPGK_File_Guard {
 
 			// 1) Gerçek script uzantıları → çalıştırılabilir dosya (kritik).
 			if ( in_array( $uzanti, $script_uzantilari, true ) ) {
+				if ( self::zararsiz_gorunen_index( $dosya, $ad ) ) {
+					WPGK_Logger::kaydet( 'dosya', 'uploads_index_incele', 'uploads içinde tanınmayan küçük index.php (zararlı imza yok, inceleyin): ' . $yol, 'uyari' );
+					continue;
+				}
 				WPGK_Logger::kaydet( 'dosya', 'uploads_php_tespit', 'uploads içinde çalıştırılabilir dosya: ' . $yol, 'kritik' );
 				if ( $vt_otomatik && $vt_kalan > 0 ) {
 					$vt_kalan--;
@@ -483,19 +510,47 @@ class WPGK_File_Guard {
 	 * Birçok eklenti uploads alt klasörlerine dizin listelemeyi engellemek için
 	 * boş bir index.php koyar; bunlar tehdit değildir.
 	 *
+	 * Dosya, içinde bilinen bir zararlı ifade OLMADIĞI için değil, yalnızca bilinen
+	 * zararsız deyimlerden (ABSPATH denetimi, exit, 403/404 başlığı) oluştuğu için
+	 * güvenli sayılır. Aksi halde include ya da değişken işlev çağrısı kullanan
+	 * küçük bir arka kapı sessizce atlanırdı.
+	 *
 	 * @return bool Dosya benign bir koruma dosyasıysa true.
 	 */
 	protected static function guvenli_koruma_dosyasi( $dosya, $uzanti, $ad ) {
-		// Boyut sınırı 2 KB: WPForms, WooCommerce, Elementor vb. eklentiler ABSPATH
-		// kontrolü içeren daha uzun (ama zararsız) guard index.php dosyaları bırakır.
-		if ( 'php' === $uzanti && 'index.php' === $ad && $dosya->getSize() <= 2048 ) {
-			$icerik = @file_get_contents( $dosya->getPathname(), false, null, 0, 2048 );
-			if ( false !== $icerik
-				&& ! preg_match( '/eval\s*\(|base64_decode\s*\(|gzinflate\s*\(|str_rot13\s*\(|shell_exec\s*\(|system\s*\(|passthru\s*\(|assert\s*\(|\$_(GET|POST|REQUEST|COOKIE|SERVER)/i', $icerik ) ) {
-				return true; // İçinde tehlikeli kod yok → boş guard dosyası.
+		if ( 'php' !== $uzanti || 'index.php' !== $ad || $dosya->getSize() > 2048 || ! function_exists( 'token_get_all' ) ) {
+			return false;
+		}
+		$icerik = @file_get_contents( $dosya->getPathname(), false, null, 0, 2048 );
+		if ( false === $icerik ) {
+			return false;
+		}
+		$kod = '';
+		foreach ( token_get_all( $icerik ) as $parca ) {
+			if ( ! is_array( $parca ) ) {
+				$kod .= $parca;
+			} elseif ( ! in_array( $parca[0], array( T_OPEN_TAG, T_CLOSE_TAG, T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+				$kod .= T_INLINE_HTML === $parca[0] ? trim( $parca[1] ) : $parca[1];
 			}
 		}
-		return false;
+		$metin = '(?:\'[^\'\\\\]*\'|"[^"\\\\$]*")';
+		$deyim = '(?:if\(!defined\(' . $metin . '\)\)\{?|defined\(' . $metin . '\)(?:\|\||or))?(?:exit|die|return)(?:\((?:' . $metin . '|\d*)\))?;\}?'
+			. '|header\((?:\$_SERVER\[\'SERVER_PROTOCOL\'\]\.)?(?![\'"]\s*location)' . $metin . '(?:,(?:true|false))?(?:,\d+)?\);'
+			. '|http_response_code\(\d+\);';
+		return (bool) preg_match( '~^(?:' . $deyim . ')*$~i', $kod );
+	}
+
+	/**
+	 * Koruma dosyası olarak tanınmayan ama bilinen bir zararlı ifade de taşımayan
+	 * küçük index.php. Kritik alarm yerine uyarı olarak kaydedilir.
+	 */
+	protected static function zararsiz_gorunen_index( $dosya, $ad ) {
+		if ( 'index.php' !== $ad || $dosya->getSize() > 2048 ) {
+			return false;
+		}
+		$icerik = @file_get_contents( $dosya->getPathname(), false, null, 0, 2048 );
+		return false !== $icerik
+			&& ! preg_match( '/eval|assert|base64_|gzinflate|gzuncompress|str_rot13|exec|system|passthru|popen|proc_open|include|require|file_put_contents|fwrite|curl_|call_user_func|create_function|`|\$\w+\s*\(|\$_(GET|POST|REQUEST|COOKIE|SERVER|FILES)/i', $icerik );
 	}
 
 	/**
@@ -533,10 +588,10 @@ class WPGK_File_Guard {
 
 	/**
 	 * Kök dizini ÖNCE tarar (içerik analizi), SONRA yalnızca zararlı kanıtı
-	 * bulunan klasörleri (ayar açıksa) siler. Kanıt yoksa yalnızca raporlar.
+	 * bulunan klasörleri (ayar açıksa) karantinaya taşır. Kanıt yoksa raporlar.
 	 *
 	 * Bu sıralama, meşru ama izin listesinde olmayan bir klasörün yanlışlıkla
-	 * silinmesini önler.
+	 * yayından kalkmasını önler.
 	 *
 	 * @return array Bulgular listesi (rapor amaçlı).
 	 */
@@ -553,7 +608,9 @@ class WPGK_File_Guard {
 		}
 
 		$izinli   = self::izinli_kok_klasorler();
-		$otomatik = ! empty( $ayarlar['kok_klasor_otomatik_sil'] );
+		// Kurulumun ilk gününde yalnızca bildirilir: yönetici izin listesini düzenlemeden
+		// hiçbir klasöre dokunulmaz.
+		$otomatik = ! empty( $ayarlar['kok_klasor_otomatik_sil'] ) && ! get_transient( 'wpgk_kok_ilk_gun' );
 		$girisler = @scandir( $kok );
 		if ( false === $girisler ) {
 			return $bulgular;
@@ -578,7 +635,26 @@ class WPGK_File_Guard {
 				// veri kaybı demekti (ör. sitenin meşru "/page" ya da "/2024"
 				// klasörü ad kalıbına takılabilir). Karantina hem spam'i web
 				// kökünden çıkarır hem de geri almayı mümkün kılar.
-				if ( $otomatik && self::klasor_karantinaya_al( $tam ) ) {
+				// Klasör ayrı bir WordPress kurulumuysa tek bir zararlı dosya yüzünden
+				// bütün site taşınmaz; yalnızca bildirilir.
+				$ayri_site = is_file( $tam . '/wp-config.php' ) || is_file( $tam . '/wp-load.php' );
+				if ( $otomatik && ! $ayri_site && $analiz['dosyalar'] ) {
+					// Arka kapıda klasörün tamamı değil yalnızca o dosyalar taşınır.
+					$toplam = count( $analiz['dosyalar'] );
+					$duran  = array();
+					foreach ( $analiz['dosyalar'] as $yol ) {
+						if ( ! self::karantinaya_al( $yol ) ) {
+							$duran[] = str_replace( '\\', '/', substr( $yol, strlen( $kok ) ) );
+						}
+					}
+					if ( count( $duran ) < $toplam ) {
+						WPGK_Logger::kaydet( 'dosya', 'kok_arka_kapi_karantina', sprintf( 'Kök klasördeki arka kapı dosyaları (%d/%d) karantinaya alındı: /%s — %s', $toplam - count( $duran ), $toplam, $ad, $analiz['neden'] ), 'kritik' );
+					}
+					if ( $duran ) {
+						WPGK_Logger::kaydet( 'dosya', 'kok_spam_klasor_tespit', sprintf( 'Karantinaya alınamayan %d arka kapı dosyası hâlâ sitede, elle kaldırın: %s — %s', count( $duran ), implode( ', ', array_slice( $duran, 0, 20 ) ), $analiz['neden'] ), 'kritik' );
+					}
+					$bulgular[] = array( 'klasor' => $ad, 'durum' => $duran ? 'tespit' : 'karantina', 'neden' => $analiz['neden'] );
+				} elseif ( $otomatik && ! $ayri_site && $analiz['doorway'] && self::klasor_karantinaya_al( $tam ) ) {
 					WPGK_Logger::kaydet( 'dosya', 'kok_spam_klasor_karantina', sprintf( 'Zararlı kök klasör karantinaya alındı (uploads/wpgk-karantina): /%s — %s', $ad, $analiz['neden'] ), 'kritik' );
 					$bulgular[] = array( 'klasor' => $ad, 'durum' => 'karantina', 'neden' => $analiz['neden'] );
 				} else {
@@ -587,7 +663,8 @@ class WPGK_File_Guard {
 				}
 			} else {
 				// Kanıt yok: silme, yalnızca incelenmek üzere bildir.
-				WPGK_Logger::kaydet( 'dosya', 'kok_bilinmeyen_klasor', sprintf( 'İzin listesinde olmayan kök klasör (zararlı kanıtı yok): /%s. Meşruysa izin listesine ekleyin.', $ad ), 'uyari' );
+				$ek = $analiz['neden'] ? ' ' . $analiz['neden'] . '.' : '';
+				WPGK_Logger::kaydet( 'dosya', 'kok_bilinmeyen_klasor', sprintf( 'İzin listesinde olmayan kök klasör (zararlı kanıtı yok): /%s.%s Meşruysa izin listesine ekleyin.', $ad, $ek ), 'uyari' );
 				$bulgular[] = array( 'klasor' => $ad, 'durum' => 'supheli', 'neden' => 'İzin listesinde değil, zararlı kanıtı bulunamadı' );
 			}
 		}
@@ -598,71 +675,70 @@ class WPGK_File_Guard {
 	/**
 	 * Bir kök klasörün içeriğini tarayarak zararlı olup olmadığına karar verir.
 	 *
-	 * Zararlı kanıtı: web shell imzası, yoğun spam anahtar kelimesi + dış bağlantı
-	 * (SEO doorway), ya da kalıcı bağlantı taklidi adı + statik index dosyası.
+	 *  - Arka kapı kodu yalnızca ÇALIŞTIRILABİLİR dosyalarda aranır. Aksi halde bir
+	 *    uygulamanın metin kaydına "eval($_POST[x])" yazdıran ziyaretçi, o
+	 *    uygulamayı yayından kaldırtabilirdi.
+	 *  - Klasör ancak sayfalarının çoğu spam ise doorway sayılır. Klasörün adı ya da
+	 *    içinde PHP bulunması TEK BAŞINA kanıt değildir.
 	 *
-	 * @return array array('zararli' => bool, 'neden' => string)
+	 * @return array zararli (bool), neden (string), dosyalar (taşınabilecek arka
+	 *               kapıların yolları), doorway (bool: klasörün tamamı taşınabilir).
 	 */
 	protected static function klasor_zararli_mi( $dir, $ad ) {
-		// WordPress'in fiziksel olarak ASLA oluşturmadığı, kalıcı bağlantı/arşiv
-		// adlarını taklit eden klasörler isimleriyle güçlü kanıt sayılır.
-		if ( preg_match( '/^(\d{4}|category|tag|author|page|feed|embed|comments|trackback|portfolio|portfolio-tag|product-tag|amp)$/i', $ad ) ) {
-			return array( 'zararli' => true, 'neden' => 'WordPress tarafından oluşturulmayan permalink-taklidi kök klasör' );
-		}
-		$permalink_taklit = true; // İçerikte çalıştırılabilir dosya da güçlü işarettir.
+		$taklit = (bool) preg_match( '/^(\d{4}|category|tag|author|page|feed|embed|comments|trackback|portfolio|portfolio-tag|product-tag|amp)$/i', $ad );
+		$sonuc  = array( 'zararli' => false, 'neden' => '', 'dosyalar' => array(), 'doorway' => false );
+		$spam   = 0;
+		$sayfa  = 0;
+		$sayac  = 0;
+		$ornek  = '';
 
-		$dosya_sayisi = 0;
 		try {
 			$iter = new RecursiveIteratorIterator(
-				new RecursiveDirectoryIterator( $dir, FilesystemIterator::SKIP_DOTS )
+				new RecursiveDirectoryIterator( $dir, FilesystemIterator::SKIP_DOTS ),
+				RecursiveIteratorIterator::LEAVES_ONLY,
+				RecursiveIteratorIterator::CATCH_GET_CHILD
 			);
-		} catch ( Exception $e ) {
-			return array( 'zararli' => false, 'neden' => '' );
-		}
-
-		foreach ( $iter as $dosya ) {
-			if ( ! $dosya->isFile() || $dosya_sayisi >= 60 ) {
-				if ( $dosya_sayisi >= 60 ) {
+			foreach ( $iter as $dosya ) {
+				$uzanti = strtolower( $dosya->getExtension() );
+				$betik  = in_array( $uzanti, array( 'php', 'php5', 'php7', 'phtml', 'phar' ), true );
+				if ( ! $dosya->isFile() || ( ! $betik && ! in_array( $uzanti, array( 'html', 'htm' ), true ) ) ) {
+					continue;
+				}
+				if ( ++$sayac > 200 ) {
 					break;
 				}
-				continue;
+				$icerik = (string) @file_get_contents( $dosya->getPathname(), false, null, 0, 65536 );
+				if ( $betik && preg_match( self::ISTEK_IMZA, $icerik ) ) {
+					$sonuc['zararli']    = true;
+					$sonuc['neden']      = 'istekten gelen veriyi çalıştıran kod: ' . $dosya->getFilename();
+					$sonuc['dosyalar'][] = $dosya->getPathname();
+					continue;
+				}
+				if ( $betik && ! $sonuc['zararli'] && preg_match( self::KANIT_IMZA, $icerik ) ) {
+					$sonuc['zararli'] = true;
+					$sonuc['neden']   = 'gizlenmiş kod çalıştıran dosya (lisans koruması da olabilir, inceleyin): ' . $dosya->getFilename();
+				}
+				if ( ! preg_match( '/<(html|body|a)\b/i', $icerik ) ) {
+					continue;
+				}
+				$sayfa++;
+				if ( preg_match( '/href\s*=\s*["\']?https?:\/\//i', $icerik ) && 2 === WPGK_Content_Guard::spam_gucu( $icerik ) ) {
+					$spam++;
+					$ornek = $dosya->getFilename();
+				}
 			}
-			$dosya_sayisi++;
-			$uzanti = strtolower( $dosya->getExtension() );
-
-			// Çalıştırılabilir dosya barındıran kök klasör güçlü zararlı işareti.
-			if ( in_array( $uzanti, self::$yasak_uzantilar, true ) && $permalink_taklit ) {
-				return array( 'zararli' => true, 'neden' => 'permalink taklidi klasörde çalıştırılabilir dosya: ' . $dosya->getFilename() );
-			}
-
-			if ( ! in_array( $uzanti, array( 'php', 'phtml', 'html', 'htm', 'txt', 'xml' ), true ) ) {
-				continue;
-			}
-			if ( $dosya->getSize() <= 0 || $dosya->getSize() > 3145728 ) {
-				continue;
-			}
-
-			$icerik = @file_get_contents( $dosya->getPathname(), false, null, 0, 32768 );
-			if ( false === $icerik ) {
-				continue;
-			}
-
-			// Web shell / gizlenmiş kod.
-			if ( preg_match( self::SHELL_IMZA, $icerik ) && in_array( $uzanti, array( 'php', 'phtml', 'html', 'htm', 'txt', 'xml' ), true ) && 'php' !== $uzanti ) {
-				return array( 'zararli' => true, 'neden' => 'gizlenmiş kod imzası: ' . $dosya->getFilename() );
-			}
-			if ( 'php' === $uzanti && preg_match( '/eval\s*\(\s*\$|base64_decode\s*\(|gzinflate\s*\(|shell_exec\s*\(|system\s*\(/i', $icerik ) ) {
-				return array( 'zararli' => true, 'neden' => 'şüpheli PHP kodu: ' . $dosya->getFilename() );
-			}
-
-			// SEO spam doorway: spam anahtar kelime + dış bağlantı.
-			$dis_link = (bool) preg_match( '/href\s*=\s*["\']?https?:\/\//i', $icerik );
-			if ( $dis_link && class_exists( 'WPGK_Content_Guard' ) && WPGK_Content_Guard::metinde_spam_var_mi( $icerik ) ) {
-				return array( 'zararli' => true, 'neden' => 'SEO spam doorway (spam anahtar kelime + dış bağlantı): ' . $dosya->getFilename() );
-			}
+		} catch ( Exception $e ) {
+			return array( 'zararli' => false, 'neden' => 'Klasör okunamadı', 'dosyalar' => array(), 'doorway' => false );
 		}
 
-		return array( 'zararli' => false, 'neden' => '' );
+		if ( ! $sonuc['dosyalar'] && $spam >= ( $taklit ? 1 : 3 ) ) {
+			$sonuc['zararli'] = true;
+			$sonuc['neden']   = sprintf( 'SEO spam sayfaları (%d/%d, ör. %s)', $spam, $sayfa, $ornek );
+			$sonuc['doorway'] = $spam * 2 > $sayfa;
+		} elseif ( $taklit && '' === $sonuc['neden'] ) {
+			$sonuc['neden'] = 'Adı bir WordPress kalıcı bağlantısını taklit ediyor, içeriğini inceleyin';
+		}
+		return $sonuc;
 	}
 
 	/**
@@ -692,8 +768,9 @@ class WPGK_File_Guard {
 			return; // API erişilemedi; sessizce çık.
 		}
 
-		$degisen = 0;
-		$limit   = 30;
+		$degisen   = 0;
+		$limit     = 30;
+		$ingilizce = null; // Yalnızca uyuşmayan dosya çıkarsa indirilir.
 		foreach ( $checksums as $dosya => $hash ) {
 			// Kullanıcıya ait wp-content'i atla (tema/eklenti/upload meşru değişir).
 			if ( 0 === strpos( $dosya, 'wp-content/' ) ) {
@@ -703,7 +780,26 @@ class WPGK_File_Guard {
 			if ( ! file_exists( $yol ) ) {
 				continue; // Eksik isteğe bağlı dosyalar (ör. dil) için gürültü yapma.
 			}
-			if ( md5_file( $yol ) !== $hash ) {
+			$ozet = md5_file( $yol );
+			if ( $ozet !== $hash ) {
+				// Barındırıcılar çoğu kez İngilizce paketi kurup site dilini sonradan
+				// değiştirir; o durumda version.php gibi dosyalar yerel pakete uymaz
+				// ama resmi İngilizce pakete uyar. İkisine de uymayan dosya değişmiştir.
+				if ( null === $ingilizce ) {
+					$ingilizce = 'en_US' === $locale ? array() : get_core_checksums( $wp_version, 'en_US' );
+					$ingilizce = is_array( $ingilizce ) ? $ingilizce : array();
+				}
+				if ( isset( $ingilizce[ $dosya ] ) && $ozet === $ingilizce[ $dosya ] ) {
+					continue;
+				}
+				// Hostinger'ın ortak çekirdekli planı wp-load.php'ye yalnızca bu ifadeyi ekler.
+				// İfade çıkarılınca dosyanın kalanı resmi özete birebir uymalıdır.
+				if ( 'wp-load.php' === $dosya ) {
+					$sade = md5( str_replace( "defined( 'H5G_ABSPATH' ) ? H5G_ABSPATH : ", '', (string) file_get_contents( $yol ) ) );
+					if ( $sade === $hash || ( isset( $ingilizce[ $dosya ] ) && $sade === $ingilizce[ $dosya ] ) ) {
+						continue;
+					}
+				}
 				if ( $degisen < $limit ) {
 					WPGK_Logger::kaydet( 'dosya', 'cekirdek_dosya_degisti', 'Çekirdek dosya resmi sürümden farklı (enjeksiyon şüphesi): ' . $dosya, 'kritik' );
 				}
@@ -741,79 +837,6 @@ class WPGK_File_Guard {
 	}
 
 	/**
-	 * Bir klasörü güvenli biçimde (yalnızca ABSPATH altında ve doğrudan alt
-	 * klasör ise) özyinelemeli olarak siler.
-	 *
-	 * @return bool Başarılıysa true.
-	 */
-	protected static function klasor_sil( $hedef ) {
-		$kok       = realpath( untrailingslashit( ABSPATH ) );
-		$gercek    = realpath( $hedef );
-
-		// Güvenlik: hedef çözülebilmeli, bir klasör olmalı ve ABSPATH'in
-		// DOĞRUDAN alt klasörü olmalı (symlink/üst dizin kaçışı engellenir).
-		if ( false === $kok || false === $gercek || ! is_dir( $gercek ) ) {
-			return false;
-		}
-		if ( dirname( $gercek ) !== $kok ) {
-			return false;
-		}
-		// Çekirdek klasörleri asla silme (ekstra güvenlik kemeri).
-		$korunan = array( 'wp-admin', 'wp-content', 'wp-includes' );
-		if ( in_array( basename( $gercek ), $korunan, true ) ) {
-			return false;
-		}
-
-		// SYMLINK GÜVENLİĞİ: RecursiveDirectoryIterator, sembolik bağ olan alt
-		// klasörlerin İÇİNE girer. Saldırganın klasöre koyduğu bir symlink
-		// (ör. /category/x -> /home/user) özyinelemeli silmenin klasör dışına
-		// taşmasına ve sunucudaki başka dosyaların silinmesine yol açabilirdi.
-		// Bu nedenle bağları takip etmeyen kendi özyinelememizi kullanıyoruz.
-		if ( ! self::icerigi_sil( $gercek ) ) {
-			return false;
-		}
-
-		return @rmdir( $gercek );
-	}
-
-	/**
-	 * Bir klasörün içeriğini sembolik bağları TAKİP ETMEDEN özyinelemeli siler.
-	 * Bağlar yalnızca bağın kendisi olarak kaldırılır (hedefine dokunulmaz).
-	 *
-	 * @return bool
-	 */
-	protected static function icerigi_sil( $dizin, $derinlik = 0 ) {
-		if ( $derinlik > 32 ) {
-			return false; // Aşırı derinlik / döngü koruması.
-		}
-		$girisler = @scandir( $dizin );
-		if ( false === $girisler ) {
-			return false;
-		}
-		foreach ( $girisler as $ad ) {
-			if ( '.' === $ad || '..' === $ad ) {
-				continue;
-			}
-			$yol = $dizin . DIRECTORY_SEPARATOR . $ad;
-
-			// Sembolik bağ: İÇİNE GİRMEDEN yalnızca bağı kaldır.
-			if ( is_link( $yol ) ) {
-				if ( ! @unlink( $yol ) ) {
-					@rmdir( $yol ); // Windows'ta dizin bağları rmdir ile kaldırılır.
-				}
-				continue;
-			}
-			if ( is_dir( $yol ) ) {
-				self::icerigi_sil( $yol, $derinlik + 1 );
-				@rmdir( $yol );
-			} else {
-				@unlink( $yol );
-			}
-		}
-		return true;
-	}
-
-	/**
 	 * Zararlı bir KÖK KLASÖRÜ kalıcı olarak silmek yerine karantinaya taşır.
 	 *
 	 * Neden: kalıcı özyinelemeli silme, yanlış pozitifte geri dönüşü olmayan veri
@@ -841,7 +864,7 @@ class WPGK_File_Guard {
 		if ( '' === $kdir ) {
 			return false;
 		}
-		$hedef_yol = $kdir . '/' . gmdate( 'Ymd-His' ) . '-klasor-' . basename( $gercek );
+		$hedef_yol = $kdir . '/' . gmdate( 'Ymd-His' ) . '-' . wp_generate_password( 6, false ) . '-klasor-' . basename( $gercek );
 		return @rename( $gercek, $hedef_yol );
 	}
 }

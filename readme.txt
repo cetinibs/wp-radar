@@ -1,43 +1,54 @@
 === CK Radar Security ===
 Contributors: cetinpim
-Tags: security, firewall, malware, brute force, hardening
+Tags: security, firewall, malware, ai agent, brute force
 Requires at least: 5.0
 Tested up to: 7.0
 Requires PHP: 7.0
-Stable tag: 2.9.0
+Stable tag: 3.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Multi-layered WordPress security: brute-force protection, hardening, core file integrity, intrusion blocking, and malware / SEO-spam cleanup.
+WordPress security: login protection, AI agent firewall, distributed-attack defense, virtual patches, file integrity, and SEO-spam cleanup.
 
 == Description ==
 
 CK Radar Security stops intrusion attempts across multiple layers:
 
+* **AI agent firewall** — An agent connected with an application password normally receives every permission of that user. This module limits it to content work: agents cannot create users, change settings, install plugins, edit the theme or menus, or issue new application passwords, over REST, batch requests, XML-RPC, the Abilities API, or MCP. Three policies (monitor, protected, read-only), write and delete brakes per agent (120 writes and 20 deletes in 10 minutes), and an audit trail. Prompts sent through the WordPress AI client are stopped if they contain secrets such as wp-config keys, and prompts triggered by visitors are rate limited.
+* **Distributed-attack (swarm) protection** — Counts attacks per IP, per network block, and for the whole site. A network block that attacks the login page loses access to the login page only. When many addresses attack together, the login form asks the browser for a small proof-of-work calculation; there is no image puzzle and no external service.
+* **Virtual patches** — Repeats the fix for known, exploited vulnerabilities on sites that have not been updated yet: CVE-2026-63030 (REST batch), CVE-2026-60137 (author__not_in SQL injection), CVE-2026-64638 (login error HTML injection), plus role restrictions on file actions of Slider Revolution and Betheme. This buys time; it does not replace the update.
+* **Version check** — Checks once a day whether the installed WordPress version is marked insecure by WordPress.org.
+* **AI crawlers (optional)** — Blocks or lists AI training bots in robots.txt. OFF by default because it affects how visible your content is in AI products.
 * **Login protection (brute-force)** — IP-based rate limiting and temporary lockout against automated password attempts via wp-login.php / XML-RPC. After a configurable number of failed attempts the IP is blocked, and a generic error message that does not leak usernames is shown.
 * **Hardening** — Security HTTP headers (X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, optional HSTS), WordPress version/generator hiding, directory-listing disable, and protection of sensitive files (wp-config.php, .htaccess, debug.log, readme).
 * **Core file integrity** — Compares core files against the official WordPress.org checksums to detect modified / injected core files.
 * **User protection** — Blocks creation of new administrator accounts, role escalation, and hidden admin injection via profile updates outside a "trusted administrators" list captured at activation. Detects fake admins inserted directly into the database via a daily scan.
 * **File protection** — Rejects PHP/shell and double-extension files during media upload, scans the uploads folder for web shells, and detects unexpected PHP files dropped in the web root and changes to critical files (wp-config.php, .htaccess, index.php). Disables PHP execution inside uploads via .htaccess. Disables the in-dashboard file editor.
-* **Root-folder protection** — Detects unauthorized root folders that WordPress did not physically create (SEO-spam doorway folders such as category, tag, 2024, portfolio) on an hourly scan, on admin login, and at activation. It scans folder contents FIRST, then deletes ONLY those with malware evidence (web shell, obfuscated code, spam doorway, or permalink-mimicking name). Folders without evidence are reported, never deleted. Legitimate custom folders are protected via an "allowed root folders" list.
+* **Root-folder protection** — Detects unauthorized root folders that WordPress did not physically create (SEO-spam doorway folders such as category, tag, 2024, portfolio) on an hourly scan, on admin login, and at activation. It scans folder contents FIRST. A PHP file that executes request data is moved to a quarantine folder that is closed to the web; a whole folder is moved only when most of its pages are spam. Nothing is deleted. Obfuscated code (which can also be a commercial license check), folders without evidence, and folders that contain another WordPress site are only reported. During the first 24 hours after activation or an upgrade to 3.0.0, root folders are only reported. Legitimate custom folders are protected via an "allowed root folders" list.
 * **WordPress structure protection** — Verifies the integrity of core directories (wp-admin, wp-includes, wp-content) and reports missing/broken structure.
 * **Malicious link protection** — On the front end (content, excerpt, comments, widgets) it cleans, at render time, links containing spam keywords, hidden links (display:none), or links to blacklisted domains, while preserving the visible text. This hides links already injected into the database from visitors.
-* **Content protection** — Blocks porn, gambling/betting, illegal-gaming, and SEO-spam links injected into posts, comments, and site options; catches hidden (display:none) link injections. To reduce false positives, keywords are matched on Unicode word boundaries and auto-blocking triggers only when a spam keyword AND a link occur together.
+* **Content protection** — Blocks porn, gambling/betting, illegal-gaming, and SEO-spam links injected into posts, comments, and site options; catches hidden (display:none) link injections. To reduce false positives, keywords are matched on Unicode word boundaries, and words that also appear in ordinary text (such as "escort" or "slot") are not enough on their own. Auto-blocking requires strong evidence AND a link.
 * **Exploit protection** — Blocks path traversal, LFI/RFI wrappers (php://, data://, etc.), SQLi, XSS, and web-shell request signatures; stops known attack/scanning tools (sqlmap, nikto, wpscan, etc.) and empty-user-agent POST bots; trusted administrators are exempt from the firewall to avoid false-positive lockouts. Restricts unauthorized user listing/creation via REST/XML-RPC; stops unauthorized plugin/theme install and updates (wp-cron and WP-CLI auto-updates are unaffected); blocks username enumeration. Disabling XML-RPC is an optional setting.
 * **Logging & notifications** — All events are stored in the database; critical events trigger an email to the administrator and an admin-area notice.
 
 == External Services ==
 
-This plugin does not send any data to external services by default. The two services below are used only when an administrator explicitly enables them and provides the relevant API key/token (both are OFF by default / opt-in):
+The plugin contacts one external service by default (WordPress.org, item 1). The other two are used only when an administrator explicitly enables them and provides the relevant API key/token.
 
-1. VirusTotal — https://www.virustotal.com/
+1. WordPress.org version check — https://api.wordpress.org/
+* Purpose: Finds out whether the installed WordPress version is marked insecure. Runs once a day; can be turned off in the settings.
+* Data sent: A plain request with a fixed user agent. The site address, installed version, and user data are not sent (the server sees the IP address of your host, as with any request).
+* API endpoint: https://api.wordpress.org/core/stable-check/1.0/
+* Privacy Policy: https://wordpress.org/about/privacy/
+
+2. VirusTotal — https://www.virustotal.com/
 * Purpose: On-demand reputation / malware scanning of a URL or file chosen by the administrator.
 * Data sent: Only the URL or the file hash to be scanned; no other data. The API key is supplied by the administrator.
 * API endpoint: https://www.virustotal.com/api/v3/
 * Terms of Service: https://docs.virustotal.com/docs/terms-of-service
 * Privacy Policy: https://support.virustotal.com/hc/en-us/articles/115002168385-Privacy-Policy
 
-2. WPScan — https://wpscan.com/
+3. WPScan — https://wpscan.com/
 * Purpose: Compares installed plugin/theme/core versions against the known-vulnerability database (Vulnerability Scan module).
 * Data sent: Only the version strings of installed components. The WPScan token is supplied by the administrator.
 * API endpoint: https://wpscan.com/api/v3/
@@ -56,12 +67,18 @@ Core file integrity uses WordPress's own get_core_checksums() (api.wordpress.org
 == Frequently Asked Questions ==
 
 = Does the plugin send data to third parties? =
-Not by default. The VirusTotal and WPScan integrations are opt-in and require an API key/token that you provide yourself. See the "External Services" section for exactly what is sent.
+By default it only downloads a version list from WordPress.org once a day, without sending site data. The VirusTotal and WPScan integrations are opt-in and require an API key/token that you provide yourself. See the "External Services" section for exactly what is sent.
 
 = Does the .htaccess hardening work on Nginx? =
 The .htaccess hardening is for Apache. On Nginx, disable PHP execution in the uploads directory from your server configuration instead.
 
-= The root-folder protection deletes spam folders, but they keep coming back. Why? =
+= Will my own AI assistant or automation stop working? =
+Reading and content work (posts, pages, media, comments) keep working. Management actions such as changing settings, creating users, installing plugins, or editing the theme are refused for agents. Every client that uses an application password counts as an agent, including the WordPress mobile app, and is limited to 120 writes and 20 deletes in 10 minutes (the write limit is a setting). If an integration needs them, choose the "monitor" policy or adjust the list with the wpgk_ajan_yasak_yetkiler filter.
+
+= What can the agent firewall not see? =
+An agent that works inside an administrator's own browser session cannot be told apart from the administrator. Clients that connect through JWT/OAuth plugins are recognized only when they use MCP endpoints or identify themselves as an AI client.
+
+= The root-folder protection moves spam folders to quarantine, but they keep coming back. Why? =
 If folders are recreated repeatedly, the real problem is a backdoor/web shell. Review log entries such as "uploads_shell_imza" and "supheli_root_php", clean the suspicious files, change all passwords, and update your plugins/themes. Otherwise the spam folders will keep being recreated.
 
 = Does the content filter affect trusted administrators? =
@@ -72,9 +89,35 @@ No. Content from trusted administrators is never blocked, only logged.
 * The .htaccess hardening is for Apache. On Nginx, disable PHP execution in the uploads directory from the server configuration.
 * The content filter can produce false positives; content from trusted administrators is not blocked, only logged.
 * This plugin is defensive; it complements, but does not replace, regular backups and core/plugin updates.
-* Root-folder protection automatically cleans spam folders, BUT if those folders are recreated repeatedly by a backdoor/web shell, the real issue is the backdoor. Inspect log entries, clean suspicious files, change all passwords, and update plugins/themes.
+* Root-folder protection automatically quarantines spam folders, BUT if those folders are recreated repeatedly by a backdoor/web shell, the real issue is the backdoor. Inspect log entries, clean suspicious files, change all passwords, and update plugins/themes.
 
 == Changelog ==
+
+= 3.0.0 =
+* NEW: AI agent firewall. Least privilege for agents connected with application passwords (REST, batch, XML-RPC, Abilities API, MCP), three policies, write/delete brakes, audit trail, secret detection in outgoing AI prompts, and a limit on prompts triggered by visitors. Notifies the administrator when a new application password is created.
+* NEW: Distributed-attack (swarm) protection with per-IP, per-block, and site-wide counting, and a proof-of-work step on the login form while an attack is in progress.
+* NEW: Virtual patches for CVE-2026-63030, CVE-2026-60137, and CVE-2026-64638, and role restrictions for Slider Revolution and Betheme file actions (CVE-2026-6692, CVE-2026-6261, CVE-2026-6262). The Slider Revolution and Betheme rules are based on the public advisories and were not tested against the commercial code.
+* NEW: Daily WordPress version check without an API key.
+* NEW: AI client rules for sensitive pages, hidden AI endpoints in the public REST index, moderation of comments that try to give instructions to AI models, and optional AI training-bot blocking.
+* FIX: Privilege escalation through add_role() or a direct write to the capabilities user meta is now reverted; previously only set_role() was watched.
+* FIX: SQL injection signatures could be bypassed by writing spaces as "+" or as SQL comments.
+* FIX: The REST user-list protection could be bypassed with different letter case or through a batch request.
+* FIX: Code injection signatures in deeply nested POST data were not scanned.
+* FIX: PHP files inside uploads could be reached through path info (file.php/x) on some Apache setups.
+* FIX: 2FA setup no longer accepts the secret from the browser, and disabling 2FA requires a valid code.
+* FIX: False positives. Legitimate folders are no longer quarantined for their name or for using base64_decode(), root PHP files are moved only with clear evidence, guard index.php files of form plugins no longer raise alerts, and ordinary words such as "Ford Escort" no longer unpublish content.
+* FIX: False "core file changed" alerts on sites installed from the English package and switched to another language. A file must now differ from both official packages. The one-line change that Hostinger's shared-core plan makes to wp-load.php is accepted as well.
+* CHANGE: Full xmlrpc.php blocking is skipped while Jetpack is active.
+* FIX: Root folders. A folder with one suspicious file is no longer moved as a whole; only the file is moved. Text files no longer count as evidence, and no folder content is moved in the first 24 hours after activation or upgrade.
+* FIX: Ordinary searches such as "alarm system (2024)" no longer match the code injection signature.
+* FIX: Behind a CDN whose visitor address is not resolved, five failed logins locked the login page for every visitor of the same edge address. The lock now also depends on the username in that case.
+* FIX: Rate limiting and automatic IP blocking no longer block a shared CDN address. A client that sends forged proxy headers can avoid these IP blocks; its malicious requests are still refused one by one.
+* FIX: X-Forwarded-For is read from the right, and CF-Connecting-IP is accepted only from Cloudflare addresses.
+* FIX: The event log stored only the first number of each IP address (for example "45"); it now stores the full address.
+* FIX: On multisite, subsites now get their own trusted-administrator list after network activation.
+* CHANGE: Clients that use application passwords (including the WordPress mobile app) are limited to 120 writes and 20 deletes in 10 minutes. The write limit is a setting.
+* CHANGE: Notification emails are capped at 20 per hour for events that visitors can trigger and 20 per hour for all others. One IP can write at most 100 rows per hour to the event log.
+* Integration tests added to the repository (tests/); they are not part of the plugin package.
 
 = 2.9.0 =
 * SECURITY HARDENING OF THE PLUGIN ITSELF, following a full audit against the ersinkoc/security-check framework (48 categories; 5 parallel expert passes). Injection (SQLi/XSS/CRLF), code execution (eval/deserialization/LFI), CSRF/nonce coverage, and open redirects came back clean; the fixes below address the real findings.
@@ -174,6 +217,9 @@ No. Content from trusted administrators is never blocked, only logged.
 * Initial release.
 
 == Upgrade Notice ==
+
+= 3.0.0 =
+Adds an AI agent firewall, distributed-attack protection, and virtual patches. Agents that use application passwords can no longer change settings, users, plugins, or the theme unless you choose the "monitor" policy.
 
 = 2.6.0 =
 Behavioral-only blocking; the GeoIP module has been removed. Legitimate worldwide visitors and search engines are no longer geo-blocked.

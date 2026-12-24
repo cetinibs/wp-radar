@@ -132,7 +132,7 @@ class WPGK_Admin {
 		$silinen = 0;
 		$tespit  = 0;
 		foreach ( (array) $kok_bulgular as $b ) {
-			if ( 'silindi' === $b['durum'] ) {
+			if ( 'karantina' === $b['durum'] ) {
 				$silinen++;
 			} elseif ( 'tespit' === $b['durum'] || 'supheli' === $b['durum'] ) {
 				$tespit++;
@@ -162,7 +162,7 @@ class WPGK_Admin {
 			return;
 		}
 		printf(
-			'<div class="notice notice-info is-dismissible"><p><strong>Tarama tamamlandı.</strong> Silinen zararlı kök klasör: %d, incelenmesi gereken bulgu: %d. Ayrıntılar için <a href="%s">Olay Günlüğü</a>.</p></div>',
+			'<div class="notice notice-info is-dismissible"><p><strong>Tarama tamamlandı.</strong> Karantina uygulanan kök klasör: %d, incelenmesi gereken bulgu: %d. Ayrıntılar için <a href="%s">Olay Günlüğü</a>.</p></div>',
 			(int) $sonuc['silinen'],
 			(int) $sonuc['tespit'],
 			esc_url( admin_url( 'admin.php?page=wpgk-gunluk' ) )
@@ -257,8 +257,25 @@ class WPGK_Admin {
 			'oto_engel_esik'        => isset( $_POST['oto_engel_esik'] ) ? max( 3, min( 100000, (int) $_POST['oto_engel_esik'] ) ) : 20,
 			'oto_engel_pencere_dk'  => isset( $_POST['oto_engel_pencere_dk'] ) ? max( 1, min( 1440, (int) $_POST['oto_engel_pencere_dk'] ) ) : 60,
 			'oto_engel_sure_dk'     => isset( $_POST['oto_engel_sure_dk'] ) ? max( 1, min( 10080, (int) $_POST['oto_engel_sure_dk'] ) ) : 60,
+			// Sanal yama ve sürüm denetimi
+			'sanal_yama'            => isset( $_POST['sanal_yama'] ) ? 1 : 0,
+			'surum_denetimi'        => isset( $_POST['surum_denetimi'] ) ? 1 : 0,
+			// AI ajan güvenlik duvarı
+			'ajan_duvari'           => isset( $_POST['ajan_duvari'] ) ? 1 : 0,
+			'ajan_politika'         => isset( $_POST['ajan_politika'] ) && in_array( $_POST['ajan_politika'], WPGK_Agent_Firewall::politikalar(), true ) ? sanitize_key( $_POST['ajan_politika'] ) : 'korumali',
+			'ajan_yazma_limit'      => isset( $_POST['ajan_yazma_limit'] ) ? max( 10, min( 10000, (int) $_POST['ajan_yazma_limit'] ) ) : 120,
+			'ai_istem_koru'         => isset( $_POST['ai_istem_koru'] ) ? 1 : 0,
+			'ai_mcp_koru'           => isset( $_POST['ai_mcp_koru'] ) ? 1 : 0,
+			'ai_hassas_koru'        => isset( $_POST['ai_hassas_koru'] ) ? 1 : 0,
+			'ai_yorum_enjeksiyon'   => isset( $_POST['ai_yorum_enjeksiyon'] ) ? 1 : 0,
+			'ai_robots'             => isset( $_POST['ai_robots'] ) ? 1 : 0,
+			'ai_egitim_engelle'     => isset( $_POST['ai_egitim_engelle'] ) ? 1 : 0,
+			// Sürü koruması
+			'suru_koruma'           => isset( $_POST['suru_koruma'] ) ? 1 : 0,
+			'suru_blok_esik'        => isset( $_POST['suru_blok_esik'] ) ? max( 10, min( 10000, (int) $_POST['suru_blok_esik'] ) ) : 25,
+			'suru_site_esik'        => isset( $_POST['suru_site_esik'] ) ? max( 10, min( 10000, (int) $_POST['suru_site_esik'] ) ) : 30,
 			// Zafiyet taraması (WPScan)
-			'vuln_tarama'           => isset( $_POST['vuln_tarama'] ) ? 1 : 0,
+			'vuln_tarama'          => isset( $_POST['vuln_tarama'] ) ? 1 : 0,
 			'wpscan_token'          => $this->wpscan_token_kaydet(),
 			// Giriş / brute-force
 			'giris_korumasi'        => isset( $_POST['giris_korumasi'] ) ? 1 : 0,
@@ -328,28 +345,40 @@ class WPGK_Admin {
 			'hassas_dosya_koru'     => 'Hassas dosyaları koru (wp-config, .htaccess, debug.log …)',
 			'dosya_duzenleme_kapat' => 'Panel içi dosya düzenleyiciyi kapat (DISALLOW_FILE_EDIT)',
 			'xmlrpc_kapat'          => 'XML-RPC arayüzünü kapat (brute-force/pingback istismarını azaltır)',
-			'xmlrpc_tam_engel'      => 'XML-RPC tam engel (xmlrpc.php\'yi 403 ile tamamen kapat; Jetpack/mobil uygulama kullanıyorsanız kapalı tutun)',
+			'xmlrpc_tam_engel'      => 'XML-RPC tam engel (xmlrpc.php\'yi 403 ile tamamen kapat; Jetpack etkinken otomatik olarak uygulanmaz)',
 			'pingback_kapat'        => 'Pingback & X-Pingback kaldır (pingback.ping / system.multicall DDoS-SSRF amplifikasyonunu engeller)',
 			'sitemap_kullanici_gizle' => 'XML sitemap kullanıcı listesini gizle (/wp-sitemap-users-1.xml ile kullanıcı adı sızıntısını engeller)',
 			'kok_klasor_korumasi'   => 'Kök klasör koruması (izinsiz klasör/SEO spam doorway tespiti)',
-			'kok_klasor_otomatik_sil' => 'Zararlı kök klasörleri otomatik sil (önce tarar, kanıt bulursa siler)',
+			'kok_klasor_otomatik_sil' => 'Kök klasörlerdeki arka kapı dosyalarını ve spam klasörlerini otomatik karantinaya al (silinmez, geri alınabilir; kurulumun ilk gününde yalnızca bildirir)',
 			'yapi_korumasi'         => 'WordPress klasör yapısı koruması (çekirdek dizin bütünlüğü)',
 			'cekirdek_butunluk'     => 'Çekirdek dosya bütünlüğü (WordPress.org checksums ile doğrula)',
 			'link_korumasi'         => 'Zararlı link koruması (ön yüzde spam linklerini otomatik temizle)',
 			'eposta_bildirimi'      => 'Kritik olaylarda e-posta bildirimi gönder',
+			'sanal_yama'            => 'Sanal yama (güncellenmemiş WordPress, Slider Revolution ve Betheme\'deki bilinen açıkları kapatır; güncellemenin yerine geçmez)',
+			'surum_denetimi'        => 'Günlük sürüm denetimi (güvensiz WordPress sürümü ve bilinen açıklı eklenti/tema için uyarır; anahtar gerekmez)',
+			'ajan_duvari'           => 'AI ajan güvenlik duvarı (uygulama parolası veya MCP ile bağlanan ajanların yetkisini kısar ve işlemlerini kaydeder)',
+			'ai_istem_koru'         => 'İstem duvarı (sitenin AI modellerine gönderdiği istemde gizli anahtar varsa durdurur; ziyaretçi kaynaklı AI kullanımını sınırlar)',
+			'ai_mcp_koru'           => 'MCP ve Abilities uçlarını kimliksiz isteklere kapat ve REST dizininden gizle',
+			'ai_hassas_koru'        => 'Giriş ve XML-RPC uçlarını AI ajanlarına ve betik istemcilerine kapat',
+			'ai_yorum_enjeksiyon'   => 'Yapay zekâya komut vermeye çalışan yorumları onaya düşür (prompt injection)',
+			'ai_robots'             => 'robots.txt ile AI eğitim botlarına "içeriğimi toplama" de (arama ve asistan botları etkilenmez)',
+			'ai_egitim_engelle'     => 'AI eğitim botlarını 403 ile engelle (GPTBot, ClaudeBot, CCBot, Bytespider …)',
+			'suru_koruma'           => 'Sürü koruması (çok sayıda IP\'ye dağılmış saldırılarda IP bloğunu sınırla, giriş formlarına tarayıcı doğrulaması ekle)',
 		);
 		// Gruplandırılmış koruma seçenekleri (kullanıcı dostu kartlar).
 		$gruplar = array(
 			'Giriş & Kullanıcı'        => array( 'kullanici_korumasi', 'sahte_admin_otomatik', 'giris_korumasi', 'giris_jenerik_hata' ),
-			'Ağ & İstek (Firewall)'    => array( 'exploit_korumasi', 'kotu_bot_engelle', 'xmlrpc_kapat', 'xmlrpc_tam_engel', 'pingback_kapat', 'sitemap_kullanici_gizle' ),
-			'Dosya & Sistem'           => array( 'dosya_korumasi', 'root_php_otomatik', 'dosya_duzenleme_kapat', 'cekirdek_butunluk', 'yapi_korumasi', 'kok_klasor_korumasi', 'kok_klasor_otomatik_sil', 'hassas_dosya_koru', 'dizin_listeleme_kapat' ),
+			'Ağ & İstek (Firewall)'    => array( 'exploit_korumasi', 'sanal_yama', 'kotu_bot_engelle', 'xmlrpc_kapat', 'xmlrpc_tam_engel', 'pingback_kapat', 'sitemap_kullanici_gizle' ),
+			'AI Ajan Güvenlik Duvarı'  => array( 'ajan_duvari', 'ai_istem_koru', 'ai_mcp_koru', 'ai_hassas_koru', 'ai_yorum_enjeksiyon', 'ai_robots', 'ai_egitim_engelle' ),
+			'Sürü Koruması'            => array( 'suru_koruma' ),
+			'Dosya & Sistem'           => array( 'surum_denetimi', 'dosya_korumasi', 'root_php_otomatik', 'dosya_duzenleme_kapat', 'cekirdek_butunluk', 'yapi_korumasi', 'kok_klasor_korumasi', 'kok_klasor_otomatik_sil', 'hassas_dosya_koru', 'dizin_listeleme_kapat' ),
 			'Sertleştirme (Hardening)' => array( 'guvenlik_basliklari', 'surum_gizle', 'hsts', 'hsts_preload' ),
 			'İçerik'                   => array( 'icerik_korumasi', 'spam_icerik_otomatik', 'link_korumasi' ),
 		);
 
 		// Pano metrikleri.
 		$sayim       = WPGK_Logger::seviye_sayimlari( 24 );
-		$tum_toggle  = array_merge( array( 'eposta_bildirimi' ), $gruplar['Giriş & Kullanıcı'], $gruplar['Ağ & İstek (Firewall)'], $gruplar['Dosya & Sistem'], $gruplar['Sertleştirme (Hardening)'], $gruplar['İçerik'] );
+		$tum_toggle  = array_merge( array( 'eposta_bildirimi' ), call_user_func_array( 'array_merge', array_values( $gruplar ) ) );
 		$aktif_sayi  = 0;
 		foreach ( $tum_toggle as $k ) {
 			if ( ! empty( $ayarlar[ $k ] ) ) {
@@ -451,8 +480,29 @@ class WPGK_Admin {
 							</div>
 							<label class="wpgk-toggle">
 								<input type="checkbox" name="proxy_guven" value="1" <?php checked( ! empty( $ayarlar['proxy_guven'] ) ); ?> />
-								<span>IP kaynağı: proxy/CDN başlıklarına (X-Forwarded-For / CF-Connecting-IP) güven. <strong>Site bir CDN/ters proxy arkasındaysa açık tutun</strong> (Hostinger CDN, Cloudflare vb.). Doğrudan erişimli bir siteyse, IP sahteciliğiyle giriş-kilidi atlatmayı önlemek için <strong>kapatın</strong> (yalnızca REMOTE_ADDR kullanılır).</span>
+								<span>IP kaynağı: proxy/CDN başlıklarına (X-Forwarded-For / CF-Connecting-IP) güven. <strong>Yalnızca site Cloudflare arkasındaysa açın.</strong> Başlıklar, istek bilinen bir Cloudflare adresinden geldiğinde kabul edilir; diğer CDN'ler (Hostinger CDN dahil) için adres aralığı <code>wpgk_guvenilir_proxyler</code> filtresiyle eklenmelidir. Emin değilseniz kapalı bırakın.</span>
 							</label>
+						<?php elseif ( 'AI Ajan Güvenlik Duvarı' === $baslik ) : ?>
+							<?php $politika = isset( $ayarlar['ajan_politika'] ) ? $ayarlar['ajan_politika'] : 'korumali'; ?>
+							<div style="padding:12px 0 6px;">
+								<label><strong>Bağlanan ajanların yetkisi:</strong>
+									<select name="ajan_politika">
+										<option value="izle" <?php selected( $politika, 'izle' ); ?>>Yalnızca izle ve kaydet</option>
+										<option value="korumali" <?php selected( $politika, 'korumali' ); ?>>Korumalı: içerik yazabilir; kullanıcı, eklenti, tema ve ayar değiştiremez</option>
+										<option value="salt_okunur" <?php selected( $politika, 'salt_okunur' ); ?>>Salt okunur: hiçbir şey yazamaz</option>
+									</select>
+								</label>
+								<p style="margin:8px 0;"><label>Ajan başına 10 dakikada en fazla
+									<input type="number" name="ajan_yazma_limit" min="10" max="10000" value="<?php echo esc_attr( isset( $ayarlar['ajan_yazma_limit'] ) ? $ayarlar['ajan_yazma_limit'] : 120 ); ?>" class="small-text" /> yazma isteği (silme sınırı 20).</label></p>
+								<p class="description">Uygulama parolasıyla bağlanan her istemci ajan sayılır. Tarayıcınızda sizin oturumunuzla çalışan bir ajan sizden ayırt edilemez.</p>
+							</div>
+						<?php elseif ( 'Sürü Koruması' === $baslik ) : ?>
+							<div style="padding:12px 0 6px;">
+								10 dakikada aynı IP bloğundan (en az 3 IP)
+								<input type="number" name="suru_blok_esik" min="10" max="10000" value="<?php echo esc_attr( isset( $ayarlar['suru_blok_esik'] ) ? $ayarlar['suru_blok_esik'] : 25 ); ?>" class="small-text" /> olay gelirse bloğu 30 dakika engelle; site genelinde (en az 5 IP)
+								<input type="number" name="suru_site_esik" min="10" max="10000" value="<?php echo esc_attr( isset( $ayarlar['suru_site_esik'] ) ? $ayarlar['suru_site_esik'] : 30 ); ?>" class="small-text" /> olayda kuşatma modunu aç.
+								<p class="description">Kuşatma modu ziyaretçileri engellemez; 30 dakika boyunca giriş, kayıt ve şifre sıfırlama formları tarayıcıdan kısa bir hesaplama ister. Şu an: <strong><?php echo WPGK_Swarm_Guard::kusatma_mi() ? 'AÇIK' : 'kapalı'; ?></strong>.</p>
+							</div>
 						<?php elseif ( 'Dosya & Sistem' === $baslik ) : ?>
 							<div style="padding:12px 0 6px;">
 								<strong>İzinli kök klasörler:</strong>

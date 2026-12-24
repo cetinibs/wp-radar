@@ -17,10 +17,10 @@ class WPGK_Login_Guard {
 
 	public function __construct() {
 		// Kilitli IP'leri giriş denemesinden önce engelle.
-		add_filter( 'authenticate', array( $this, 'kilit_kontrol' ), 50, 1 );
+		add_filter( 'authenticate', array( $this, 'kilit_kontrol' ), 50, 2 );
 
 		// Başarısız / başarılı giriş takibi.
-		add_action( 'wp_login_failed', array( $this, 'basarisiz_giris' ), 10, 1 );
+		add_action( 'wp_login_failed', array( $this, 'basarisiz_giris' ), 10, 2 );
 		add_action( 'wp_login', array( $this, 'basarili_giris' ), 10, 2 );
 
 		// Kullanıcı adı/e-posta sızdırmamak için jenerik hata.
@@ -47,7 +47,7 @@ class WPGK_Login_Guard {
 
 		$max     = max( 1, (int) $this->ayar( 'giris_max_deneme', 5 ) );
 		$pencere = max( 15, (int) $this->ayar( 'giris_kilit_dk', 15 ) );
-		$sayi    = WPGK_Logger::sayac_arttir( 'sifirla_' . md5( $ip ), $pencere * MINUTE_IN_SECONDS );
+		$sayi    = WPGK_Logger::sayac_arttir( 'sifirla_' . $this->kimlik( isset( $_POST['user_login'] ) && is_string( $_POST['user_login'] ) ? sanitize_text_field( wp_unslash( $_POST['user_login'] ) ) : '' ), $pencere * MINUTE_IN_SECONDS ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Yalnızca sayaç anahtarı üretilir.
 
 		if ( $sayi > $max ) {
 			WPGK_Logger::kaydet(
@@ -77,22 +77,33 @@ class WPGK_Login_Guard {
 		return ! empty( $this->ayar( 'giris_korumasi' ) );
 	}
 
-	protected function deneme_anahtari() {
-		return 'wpgk_giris_' . md5( WPGK_Logger::ip_al() );
+	/**
+	 * Sayacın ve kilidin kime uygulanacağı.
+	 *
+	 * Normalde IP. Site bir CDN arkasındaysa ve gerçek ziyaretçi IP'si çözülmüyorsa
+	 * adres bütün ziyaretçiler için ortaktır; yalnız IP'ye bakılsaydı beş hatalı deneme
+	 * herkesin girişini kapatırdı. Bu durumda kullanıcı adı da anahtara katılır.
+	 *
+	 * Doğrudan bağlanan bir saldırgan proxy başlığı uydurarak bu duruma geçebilir; o
+	 * zaman da her hesap için aynı deneme sınırına ve kuşatma sayımına tabidir.
+	 */
+	protected function kimlik( $kullanici_adi ) {
+		$ip = WPGK_Logger::ip_al();
+		return md5( WPGK_Swarm_Guard::ortak_adres_mi( $ip ) ? $ip . '|' . WPGK_Util::kucuk_harf( trim( (string) $kullanici_adi ) ) : $ip );
 	}
 
-	protected function kilit_anahtari() {
-		return 'wpgk_kilit_' . md5( WPGK_Logger::ip_al() );
+	protected function kilit_anahtari( $kullanici_adi ) {
+		return 'wpgk_kilit_' . $this->kimlik( $kullanici_adi );
 	}
 
 	/**
 	 * IP kilitliyse her giriş denemesini reddet.
 	 */
-	public function kilit_kontrol( $user ) {
+	public function kilit_kontrol( $user, $kullanici_adi = '' ) {
 		if ( ! $this->aktif() ) {
 			return $user;
 		}
-		if ( get_transient( $this->kilit_anahtari() ) ) {
+		if ( get_transient( $this->kilit_anahtari( $kullanici_adi ) ) ) {
 			$dk = (int) $this->ayar( 'giris_kilit_dk', 15 );
 			return new WP_Error(
 				'wpgk_giris_kilit',
@@ -109,9 +120,12 @@ class WPGK_Login_Guard {
 	/**
 	 * Başarısız girişte sayacı artır; eşik aşılırsa kilitle.
 	 */
-	public function basarisiz_giris( $username ) {
+	public function basarisiz_giris( $username, $hata = null ) {
 		if ( ! $this->aktif() ) {
 			return;
+		}
+		if ( is_wp_error( $hata ) && 'wpgk_pow' === $hata->get_error_code() ) {
+			return; // Yalnızca tarayıcı doğrulaması eksik; parola denemesi değil.
 		}
 
 		$max   = max( 1, (int) $this->ayar( 'giris_max_deneme', 5 ) );
@@ -121,11 +135,11 @@ class WPGK_Login_Guard {
 		// ATOMİK sayaç: get/set transient kalıbı bir yarış koşuluydu; paralel
 		// gönderilen N deneme aynı değeri okuyup 1 olarak sayılabiliyor ve kilit
 		// atlatılabiliyordu. Artık tek MySQL ifadesiyle atomik artırılıyor.
-		$anahtar = 'giris_' . md5( WPGK_Logger::ip_al() );
+		$anahtar = 'giris_' . $this->kimlik( $username );
 		$sayi    = WPGK_Logger::sayac_arttir( $anahtar, $pencere * MINUTE_IN_SECONDS );
 
 		if ( $sayi >= $max ) {
-			set_transient( $this->kilit_anahtari(), 1, $dk * MINUTE_IN_SECONDS );
+			set_transient( $this->kilit_anahtari( $username ), 1, $dk * MINUTE_IN_SECONDS );
 			WPGK_Logger::sayac_sifirla( $anahtar );
 			WPGK_Logger::kaydet(
 				'giris',
@@ -142,9 +156,8 @@ class WPGK_Login_Guard {
 	 * Başarılı girişte sayaçları temizle.
 	 */
 	public function basarili_giris( $user_login, $user = null ) {
-		WPGK_Logger::sayac_sifirla( 'giris_' . md5( WPGK_Logger::ip_al() ) );
-		delete_transient( $this->deneme_anahtari() );
-		delete_transient( $this->kilit_anahtari() );
+		WPGK_Logger::sayac_sifirla( 'giris_' . $this->kimlik( $user_login ) );
+		delete_transient( $this->kilit_anahtari( $user_login ) );
 	}
 
 	/**
@@ -152,6 +165,11 @@ class WPGK_Login_Guard {
 	 */
 	public function jenerik_hata( $hata ) {
 		if ( ! $this->aktif() || empty( $this->ayar( 'giris_jenerik_hata' ) ) ) {
+			return $hata;
+		}
+		// Eklentinin kendi mesajları (kilit, 2FA kodu, CAPTCHA, doğrulama) gösterilir:
+		// gizlenirlerse kullanıcı ne yapması gerektiğini anlayamaz.
+		if ( isset( $GLOBALS['errors'] ) && is_wp_error( $GLOBALS['errors'] ) && 0 === strpos( (string) $GLOBALS['errors']->get_error_code(), 'wpgk_' ) ) {
 			return $hata;
 		}
 		return esc_html__( 'Giriş bilgileri hatalı.', 'ck-radar-security' );

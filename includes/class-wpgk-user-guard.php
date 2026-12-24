@@ -22,6 +22,13 @@ class WPGK_User_Guard {
 		add_action( 'set_user_role', array( $this, 'rol_degisimi_denetle' ), 1, 3 );
 		add_filter( 'can_add_user_to_blog', array( $this, 'blog_ekleme_denetle' ), 1, 4 );
 
+		// Rolün saklandığı kaydı doğrudan izle: add_role() ve update_user_meta() ile
+		// yapılan yükseltmeler set_user_role kancasını hiç tetiklemez.
+		add_filter( 'add_user_metadata', array( $this, 'yetki_kaydini_hatirla' ), PHP_INT_MAX, 3 );
+		add_filter( 'update_user_metadata', array( $this, 'yetki_kaydini_hatirla' ), PHP_INT_MAX, 3 );
+		add_action( 'added_user_meta', array( $this, 'yetki_kaydi_denetle' ), 1, 4 );
+		add_action( 'updated_user_meta', array( $this, 'yetki_kaydi_denetle' ), 1, 4 );
+
 		// Profil güncellemede admin rolüne sızmayı engelle.
 		add_action( 'profile_update', array( $this, 'profil_guncelleme_denetle' ), 1, 2 );
 
@@ -136,6 +143,93 @@ class WPGK_User_Guard {
 		}
 	}
 
+	/** Yazma öncesi yetki kayıtları: kullanıcı ID => dizi. */
+	protected static $onceki_yetkiler = array();
+
+	/**
+	 * Bu anahtara yazmak yetki kaydını değiştirebilir mi?
+	 *
+	 * Veritabanı anahtarı harf duyarsız karşılaştırır: "WP_CAPABILITIES" (ya da görünmez
+	 * karakter taşıyan bir benzeri) da gerçek satırı günceller. Yalnızca küçük harf ve
+	 * rakamdan oluşan farklı bir anahtar ise gerçek satıra denk gelemez.
+	 */
+	protected static function yetki_anahtari_mi( $anahtar ) {
+		return self::yetki_anahtari() === $anahtar || ! preg_match( '/^[a-z0-9_:.-]+$/', (string) $anahtar );
+	}
+
+	protected static function yetki_anahtari() {
+		global $wpdb;
+		return $wpdb->get_blog_prefix() . 'capabilities';
+	}
+
+	/**
+	 * Yetki kaydındaki yönetici düzeyindeki rol ve yetkiler.
+	 *
+	 * WordPress rolü dizinin ANAHTARINDAN okur, değerine bakmaz: "administrator => 0"
+	 * da yönetici yapar. Rol olmadan doğrudan yazılan "manage_options" da öyle.
+	 */
+	protected static function yonetici_yetkileri( $kayit ) {
+		$bulunan = array();
+		foreach ( is_array( $kayit ) ? $kayit : array() as $ad => $deger ) {
+			$rol = get_role( $ad );
+			if ( 'administrator' === $ad || ( $rol && ( $rol->has_cap( 'manage_options' ) || $rol->has_cap( 'install_plugins' ) ) ) ) {
+				$bulunan[] = $ad;
+			} elseif ( $deger && in_array( $ad, array( 'manage_options', 'install_plugins', 'activate_plugins', 'edit_plugins', 'install_themes', 'edit_themes', 'edit_files', 'promote_users', 'create_users', 'edit_users', 'delete_users', 'update_core', 'unfiltered_upload' ), true ) ) {
+				$bulunan[] = $ad;
+			}
+		}
+		return $bulunan;
+	}
+
+	/**
+	 * Yetki kaydının yazmadan önceki hâlini saklar.
+	 */
+	public function yetki_kaydini_hatirla( $kontrol, $user_id, $anahtar ) {
+		if ( self::yetki_anahtari_mi( $anahtar ) ) {
+			self::$onceki_yetkiler[ (int) $user_id ] = get_user_meta( $user_id, self::yetki_anahtari(), true );
+		}
+		return $kontrol;
+	}
+
+	/**
+	 * Yetki kaydına (wp_capabilities) yetkisiz eklenen yönetici yetkisini geri alır.
+	 * Kayıt formundan "wp_capabilities[administrator]" gönderilmesi, eklenti
+	 * açıklarındaki en yaygın yetki yükseltme yoludur.
+	 *
+	 * Yalnızca YENİ eklenen yetkiye bakılır: zaten yönetici olan bir hesabın kaydına
+	 * başka bir eklentinin rol eklemesi, o hesabı düşürmemelidir.
+	 */
+	public function yetki_kaydi_denetle( $meta_id, $user_id, $anahtar, $deger ) {
+		$user_id = (int) $user_id;
+		if ( ! self::yetki_anahtari_mi( $anahtar ) ) {
+			return;
+		}
+		if ( ! isset( self::$onceki_yetkiler[ $user_id ] ) && self::yetki_anahtari() !== $anahtar ) {
+			return; // Önceki hâl bilinmiyor ve anahtar farklı: ilgisiz bir kayıt.
+		}
+		$onceki = isset( self::$onceki_yetkiler[ $user_id ] ) ? self::$onceki_yetkiler[ $user_id ] : array();
+		unset( self::$onceki_yetkiler[ $user_id ] );
+
+		$ayarlar = get_option( 'wpgk_ayarlar', array() );
+		if ( empty( $ayarlar['kullanici_korumasi'] ) || in_array( $user_id, self::guvenilir_adminler(), true ) ) {
+			return;
+		}
+		$kayit = get_user_meta( $user_id, self::yetki_anahtari(), true );
+		$yeni  = array_diff( self::yonetici_yetkileri( $kayit ), self::yonetici_yetkileri( $onceki ) );
+		if ( ! $yeni ) {
+			return;
+		}
+		if ( $this->mevcut_kullanici_guvenilir_admin() ) {
+			if ( in_array( 'administrator', $yeni, true ) ) {
+				$this->guvenilir_listeye_ekle( $user_id );
+			}
+			return;
+		}
+		$temiz = is_array( $onceki ) && $onceki ? $onceki : array_diff_key( $kayit, array_flip( $yeni ) );
+		update_user_meta( $user_id, self::yetki_anahtari(), $temiz );
+		WPGK_Logger::kaydet( 'kullanici', 'yetkisiz_rol_yukseltme', sprintf( 'Yetkisiz yönetici yetkisi geri alındı: kullanıcı ID %d (%s).', $user_id, implode( ', ', $yeni ) ), 'kritik' );
+	}
+
 	/**
 	 * Multisite blog ekleme sırasında admin atamasını denetle.
 	 *
@@ -201,6 +295,14 @@ class WPGK_User_Guard {
 		}
 
 		$adminler  = get_users( array( 'role' => 'administrator', 'fields' => array( 'ID', 'user_login' ) ) );
+		// Yönetici rolü olmadan doğrudan yönetim yetkisi yazılmış hesaplar.
+		$gorulen = wp_list_pluck( $adminler, 'ID' );
+		foreach ( get_users( array( 'meta_query' => array( array( 'key' => self::yetki_anahtari(), 'value' => '"manage_options"', 'compare' => 'LIKE' ) ), 'fields' => array( 'ID', 'user_login' ) ) ) as $gizli ) { // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Günlük taramada bir kez çalışır.
+			// Yalnızca bildirilir: bu yetkiyi site sahibi de bilerek vermiş olabilir.
+			if ( ! in_array( $gizli->ID, $gorulen, false ) && ! in_array( (int) $gizli->ID, self::guvenilir_adminler(), true ) && user_can( (int) $gizli->ID, 'manage_options' ) ) {
+				WPGK_Logger::kaydet( 'kullanici', 'tespit_gizli_yetki', sprintf( 'Yönetici rolü olmadan yönetim yetkisi taşıyan hesap: %s (ID %d). Lütfen inceleyin.', $gizli->user_login, $gizli->ID ), 'kritik' );
+			}
+		}
 		$guvenilir = self::guvenilir_adminler();
 		$otomatik  = ! empty( $ayarlar['sahte_admin_otomatik'] );
 
@@ -246,6 +348,7 @@ class WPGK_User_Guard {
 		if ( ! $user ) {
 			return;
 		}
+		$user->remove_all_caps(); // set_role() rol dışında yazılmış yetkileri kaldırmaz.
 		// 'subscriber' administrator olmadığından set_user_role kancasında döngü oluşmaz.
 		$user->set_role( 'subscriber' );
 		if ( class_exists( 'WP_Session_Tokens' ) ) {

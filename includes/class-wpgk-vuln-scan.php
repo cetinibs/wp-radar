@@ -6,9 +6,12 @@
  * bilinen güvenlik açıklarıyla karşılaştırır. Kurulu sürümü etkileyen bir açık
  * bulunursa kritik olay olarak loglanır ve e-posta bildirimi tetiklenir.
  *
- * WPScan API anahtarı gerektirir (ücretsiz katman ~25 istek/gün). Anahtar yoksa
- * modül sessizce devre dışıdır. Sonuçlar 24 saat önbelleğe alınır ve çalışma
- * başına istek sayısı sınırlandırılır (kotayı korumak için).
+ * WPScan taraması API anahtarı gerektirir (ücretsiz katman ~25 istek/gün). Sonuçlar
+ * 12 saat önbelleğe alınır ve çalışma başına istek sayısı sınırlandırılır.
+ *
+ * Anahtar gerektirmeyen ikinci bir denetim her gün çalışır: çekirdek sürümü
+ * WordPress.org'un "insecure" listesinden, sık istismar edilen birkaç eklenti/tema
+ * ise eklentiyle gelen küçük bir tablodan denetlenir. Bu tablo eksiksiz değildir.
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -21,6 +24,94 @@ class WPGK_Vuln_Scan {
 
 	public function __construct() {
 		add_action( 'wpgk_gunluk_tarama', array( $this, 'tara' ) );
+		add_action( 'wpgk_gunluk_tarama', array( $this, 'surum_denetle' ) );
+	}
+
+	/**
+	 * Bilinen etkilenen sürüm aralıkları: slug => array( ilk, son (dahil), açıklama ).
+	 */
+	protected static function etkilenen_surumler() {
+		return array(
+			'litespeed-cache' => array( array( '0', '7.9.3', 'CVE-2026-125730, CVE-2026-130039, CVE-2026-131695' ) ),
+			'revslider'       => array(
+				array( '6.0.0', '6.7.55', 'CVE-2026-9050' ),
+				array( '7.0.0', '7.0.16', 'CVE-2026-6692, CVE-2026-9050, CVE-2026-57678' ),
+			),
+			'js_composer'     => array( array( '0', '9.1', 'WPBakery saklı XSS' ) ),
+			'ai-engine'       => array( array( '0', '3.1.3', 'CVE-2025-11749 (MCP belirteci sızıntısı)' ) ),
+			'betheme'         => array( array( '0', '28.5.7', 'CVE-2026-6261, CVE-2026-6262, CVE-2026-65548' ) ),
+		);
+	}
+
+	/**
+	 * Sürüm, verilen bileşenin bilinen bir açığından etkileniyor mu?
+	 *
+	 * @return string Açık bilgisi; etkilenmiyorsa ''.
+	 */
+	public static function etkilenen_acik( $slug, $surum ) {
+		$tablo = self::etkilenen_surumler();
+		$slug  = strtolower( (string) $slug );
+		if ( '' === (string) $surum || ! isset( $tablo[ $slug ] ) ) {
+			return '';
+		}
+		foreach ( $tablo[ $slug ] as $aralik ) {
+			if ( version_compare( $surum, $aralik[0], '>=' ) && version_compare( $surum, $aralik[1], '<=' ) ) {
+				return $aralik[2];
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * Anahtar gerektirmeyen günlük sürüm denetimi.
+	 */
+	public function surum_denetle() {
+		$ayarlar = get_option( 'wpgk_ayarlar', array() );
+		if ( empty( $ayarlar['surum_denetimi'] ) ) {
+			return;
+		}
+
+		global $wp_version;
+		$durumlar = get_transient( 'wpgk_cekirdek_durum' );
+		if ( ! is_array( $durumlar ) ) {
+			// WordPress'in varsayılan User-Agent'ı site adresini taşır; burada gönderilmez.
+			$yanit    = wp_remote_get( 'https://api.wordpress.org/core/stable-check/1.0/', array( 'timeout' => 10, 'user-agent' => 'CK-Radar-Security' ) );
+			$durumlar = is_wp_error( $yanit ) ? null : json_decode( wp_remote_retrieve_body( $yanit ), true );
+			if ( is_array( $durumlar ) ) {
+				set_transient( 'wpgk_cekirdek_durum', $durumlar, 12 * HOUR_IN_SECONDS );
+			}
+		}
+		if ( is_array( $durumlar ) && isset( $durumlar[ $wp_version ] ) && 'insecure' === $durumlar[ $wp_version ] ) {
+			$this->surum_bildir( 'WordPress', $wp_version, 'WordPress.org bu sürümü güvensiz olarak işaretliyor' );
+		}
+
+		if ( ! function_exists( 'get_plugins' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+		foreach ( get_plugins() as $dosya => $veri ) {
+			$acik = self::etkilenen_acik( dirname( $dosya ), $veri['Version'] );
+			if ( $acik ) {
+				$this->surum_bildir( $veri['Name'], $veri['Version'], $acik );
+			}
+		}
+		foreach ( wp_get_themes() as $slug => $tema ) {
+			$acik = self::etkilenen_acik( $slug, $tema->get( 'Version' ) );
+			if ( $acik ) {
+				$this->surum_bildir( $tema->get( 'Name' ), $tema->get( 'Version' ), $acik );
+			}
+		}
+	}
+
+	/**
+	 * Aynı bileşen ve sürüm için haftada bir kritik bildirim üretir.
+	 */
+	protected function surum_bildir( $ad, $surum, $acik ) {
+		$anahtar = 'wpgk_surum_u_' . md5( $ad . '|' . $surum );
+		if ( get_transient( $anahtar ) ) {
+			return;
+		}
+		set_transient( $anahtar, 1, WEEK_IN_SECONDS );
+		WPGK_Logger::kaydet( 'zafiyet', 'guvensiz_surum_' . sanitize_key( $ad ), sprintf( 'Güvenlik açığı bulunan sürüm: %s %s — %s. Hemen güncelleyin.', wp_strip_all_tags( $ad ), $surum, $acik ), 'kritik' );
 	}
 
 	public static function aktif() {
@@ -76,7 +167,7 @@ class WPGK_Vuln_Scan {
 			global $wp_version;
 			if ( ! empty( $wp_version ) ) {
 				$surum_anahtar = str_replace( '.', '', $wp_version );
-				$this->bilesen_denetle( 'wordpresses/' . rawurlencode( $surum_anahtar ), 'WordPress', $wp_version, 'cekirdek', true );
+				$bulgu += $this->bilesen_denetle( 'wordpresses/' . rawurlencode( $surum_anahtar ), 'WordPress', $wp_version, 'cekirdek', true );
 			}
 		}
 

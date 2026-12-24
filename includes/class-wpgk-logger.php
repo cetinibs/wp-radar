@@ -14,6 +14,16 @@ class WPGK_Logger {
 	/** Atomik sayaç tablosu (yarış koşulu olmadan IP başına olay sayımı). */
 	const SAYAC_TABLO = 'wpgk_sayaclar';
 
+	/** Olaylarını oturumsuz bir ziyaretçinin istediği kadar üretebildiği modüller. */
+	protected static $ziyaretci_modulleri = array( 'exploit', 'giris', 'oran', 'suru', 'ai' );
+
+	protected static function ziyaretci_olayi_mi( $modul, $olay ) {
+		return in_array( $modul, self::$ziyaretci_modulleri, true ) || 'spam_yorum_engellendi' === $olay;
+	}
+
+	/** Bir IP'nin saatte günlüğe yazdırabileceği satır sayısı. */
+	const IP_SATIR_SINIRI = 100;
+
 	/**
 	 * IP/olay sayacını ATOMİK olarak artırır ve yeni değeri döndürür.
 	 *
@@ -60,6 +70,24 @@ class WPGK_Logger {
 			$wpdb->prepare( "SELECT sayi FROM {$tablo} WHERE anahtar = %s", $anahtar )
 		);
 		return max( 1, $deger );
+	}
+
+	/**
+	 * Süresi dolmamış sayacın değerini artırmadan okur (yoksa 0).
+	 *
+	 * @param string|string[] $anahtarlar Tek anahtar ya da birden çok anahtar; birden
+	 *                                    çoksa tek sorguda en büyük değer döner.
+	 */
+	public static function sayac_oku( $anahtarlar ) {
+		global $wpdb;
+		$tablo      = $wpdb->prefix . self::SAYAC_TABLO;
+		$anahtarlar = array_values( (array) $anahtarlar );
+		$yer        = implode( ',', array_fill( 0, count( $anahtarlar ), '%s' ) );
+		$degerler   = $anahtarlar;
+		$degerler[] = time();
+		return (int) $wpdb->get_var(
+			$wpdb->prepare( "SELECT MAX(sayi) FROM {$tablo} WHERE anahtar IN ({$yer}) AND biten >= %d", $degerler ) // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Tablo adı sabittir; {$yer} yalnızca %s yer tutucuları içerir.
+		);
 	}
 
 	/**
@@ -129,6 +157,21 @@ class WPGK_Logger {
 		global $wpdb;
 		$tablo = $wpdb->prefix . self::TABLO;
 
+		// Tek bir IP günlüğü doldurup eski kayıtların budanmasına yol açamasın. Sınır
+		// aşılınca satır ve e-posta yazılmaz, engelleme sayımı sürer.
+		// "suru" olayları engel başına bir kez yazıldığı için sınırın dışındadır.
+		if ( 'suru' !== $modul && self::ziyaretci_olayi_mi( $modul, $olay ) ) {
+			$satir = self::sayac_arttir( 'satir_' . md5( self::ip_al() ), HOUR_IN_SECONDS );
+			if ( $satir > self::IP_SATIR_SINIRI ) {
+				self::ihlal_say( $modul, $olay, $seviye );
+				do_action( 'wpgk_olay', $modul, $olay, $seviye );
+				return;
+			}
+			if ( self::IP_SATIR_SINIRI === $satir ) {
+				$mesaj .= ' (Bu IP saatlik kayıt sınırına ulaştı; sonraki olayları bir saat boyunca yazılmayacak.)';
+			}
+		}
+
 		$wpdb->insert(
 			$tablo,
 			array(
@@ -144,7 +187,7 @@ class WPGK_Logger {
 				// parametreler log tablosuna ve e-postalara sızabilir.
 				'istek_uri'    => self::istek_yolu(),
 			),
-			array( '%s', '%s', '%s', '%s', '%s', '%d', '%s' )
+			array( '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s' )
 		);
 
 		if ( 'kritik' === $seviye ) {
@@ -154,6 +197,11 @@ class WPGK_Logger {
 		// Davranışsal otomatik IP engelleme: aynı IP kısa sürede çok sayıda
 		// şüpheli olay üretirse geçici olarak engellenir.
 		self::ihlal_say( $modul, $olay, $seviye );
+
+		/**
+		 * Bir güvenlik olayı kaydedildi (sürü koruması bu kancayla sayar).
+		 */
+		do_action( 'wpgk_olay', $modul, $olay, $seviye );
 	}
 
 	/**
@@ -169,7 +217,7 @@ class WPGK_Logger {
 		if ( ! in_array( $seviye, array( 'uyari', 'kritik' ), true ) ) {
 			return;
 		}
-		if ( ! in_array( $modul, array( 'exploit', 'giris', 'oran', 'icerik', 'dosya' ), true ) ) {
+		if ( ! in_array( $modul, array( 'exploit', 'giris', 'oran', 'icerik', 'dosya', 'ai' ), true ) ) {
 			return;
 		}
 		// Meta/engel olaylarını sayma (kendini besleme / döngü önlemi).
@@ -178,7 +226,8 @@ class WPGK_Logger {
 		}
 
 		$ip = self::ip_al();
-		if ( '0.0.0.0' === $ip ) {
+		// Ortak bir CDN / proxy adresini engellemek siteyi bütün ziyaretçilere kapatırdı.
+		if ( '0.0.0.0' === $ip || WPGK_Swarm_Guard::ortak_adres_mi( $ip ) || ( 'exploit' === $modul && WPGK_Util::tarayici_alt_istegi_mi() ) ) {
 			return;
 		}
 		if ( class_exists( 'WPGK_Login_Security' ) && WPGK_Login_Security::beyaz_listede_mi( $ip ) ) {
@@ -237,6 +286,15 @@ class WPGK_Logger {
 			if ( get_transient( $anahtar ) ) {
 				return; // Bu olay türü + IP bloğu için bekleme süresi henüz dolmadı.
 			}
+
+			// Site geneli üst sınır: yüzlerce farklı bloktan gelen bir sürüde blok başına
+			// bir e-posta bile gelen kutusunu doldururdu. Ziyaretçinin üretebildiği olaylar
+			// ayrı sayılır; yoksa tarama gürültüsü "yetkisiz yönetici" uyarısını susturabilirdi.
+			$tavan = (int) apply_filters( 'wpgk_saatlik_eposta_tavani', 20 );
+			$tur   = self::ziyaretci_olayi_mi( $modul, $olay ) ? 'eposta_ziyaretci' : 'eposta_sistem';
+			if ( self::sayac_arttir( $tur, HOUR_IN_SECONDS ) > $tavan ) {
+				return;
+			}
 			set_transient( $anahtar, 1, $throttle * MINUTE_IN_SECONDS );
 		}
 
@@ -258,7 +316,7 @@ class WPGK_Logger {
 			self::ip_al(),
 			get_current_user_id(),
 			current_time( 'mysql' ),
-			isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '-',
+			self::istek_yolu() ? self::istek_yolu() : '-', // Sorgu dizesi (sıfırlama anahtarı vb.) e-postaya yazılmaz.
 			admin_url( 'admin.php?page=wpgk-gunluk' )
 		);
 
@@ -315,7 +373,7 @@ class WPGK_Logger {
 	 * Bu nedenle:
 	 *  - Varsayılan/CDN dışı: yalnızca REMOTE_ADDR (sahtelenemez soket adresi).
 	 *  - Proxy/CDN modu açık (proxy_guven): önce CF-Connecting-IP, sonra
-	 *    X-Forwarded-For içindeki ilk PUBLIC adres (özel-aralık enjeksiyonu atlanır),
+	 *    X-Forwarded-For içinde SAĞDAN ilk, güvenilir proxy olmayan genel adres,
 	 *    sonra REMOTE_ADDR.
 	 */
 	public static function ip_al() {
@@ -328,17 +386,19 @@ class WPGK_Logger {
 
 		if ( $proxy_guven ) {
 			// Cloudflare gibi proxy'lerin yazdığı, istemcinin geçersiz kılamadığı başlık.
-			if ( ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) {
+			// Başka bir proxy bu başlığı ziyaretçiden geldiği gibi iletebilir.
+			if ( ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] ) && self::cloudflare_mi( isset( $_SERVER['REMOTE_ADDR'] ) ? trim( sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) ) : '' ) ) {
 				$cf = trim( sanitize_text_field( wp_unslash( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) );
 				if ( filter_var( $cf, FILTER_VALIDATE_IP ) ) {
 					return $cf;
 				}
 			}
-			// X-Forwarded-For: yalnızca ilk PUBLIC adresi kabul et (özel/rezerve aralıkları atla).
+			// X-Forwarded-For: SAĞDAN ilk, güvenilir proxy olmayan genel adres. Proxy kendi
+			// gördüğü adresi sona ekler; soldakileri ziyaretçi uydurabilir.
 			if ( ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
-				foreach ( explode( ',', sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) ) as $aday ) {
+				foreach ( array_reverse( explode( ',', sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) ) ) as $aday ) {
 					$aday = trim( $aday );
-					if ( filter_var( $aday, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) {
+					if ( filter_var( $aday, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) && ! self::vekil_adresi_mi( $aday ) ) {
 						return $aday;
 					}
 				}
@@ -362,6 +422,20 @@ class WPGK_Logger {
 	 */
 	protected static function proxy_kaynagi_guvenilir_mi() {
 		$remote = isset( $_SERVER['REMOTE_ADDR'] ) ? trim( sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) ) : '';
+		return self::vekil_adresi_mi( $remote );
+	}
+
+	/**
+	 * Adres Cloudflare kenarına mı ait? (Yöneticinin eklediği proxy'ler hariç.)
+	 */
+	public static function cloudflare_mi( $remote ) {
+		return self::vekil_adresi_mi( $remote, false );
+	}
+
+	/**
+	 * Adres bilinen bir CDN / proxy kenarına mı ait?
+	 */
+	public static function vekil_adresi_mi( $remote, $ozel_dahil = true ) {
 		if ( ! filter_var( $remote, FILTER_VALIDATE_IP ) ) {
 			return false;
 		}
@@ -378,7 +452,9 @@ class WPGK_Logger {
 		/**
 		 * Güvenilir proxy IP/CIDR listesini genişletmeye izin ver.
 		 */
-		$guvenilir = apply_filters( 'wpgk_guvenilir_proxyler', $guvenilir );
+		if ( $ozel_dahil ) {
+			$guvenilir = (array) apply_filters( 'wpgk_guvenilir_proxyler', $guvenilir );
+		}
 
 		// IPv6 önek eşleşmesi (Cloudflare).
 		if ( false !== strpos( $remote, ':' ) ) {
@@ -421,20 +497,11 @@ class WPGK_Logger {
 
 	/**
 	 * Bir IP adresini bildirim grupla­ma için ağ bloğuna indirger.
-	 * IPv4 -> /24 (ilk 3 oktet), IPv6 -> ilk 4 grup (~/64). Böylece bir IP
-	 * bloğundan gelen dağıtık saldırı tek bir bildirim grubunda toplanır.
+	 * IPv4 -> /24, IPv6 -> /64. Böylece bir IP bloğundan gelen dağıtık saldırı
+	 * tek bir bildirim grubunda toplanır.
 	 */
 	public static function ip_blok( $ip ) {
-		$ip = (string) $ip;
-		if ( false !== strpos( $ip, ':' ) ) {
-			$parcalar = explode( ':', $ip );
-			return strtolower( implode( ':', array_slice( $parcalar, 0, 4 ) ) ) . '::/64';
-		}
-		$parcalar = explode( '.', $ip );
-		if ( 4 === count( $parcalar ) ) {
-			return $parcalar[0] . '.' . $parcalar[1] . '.' . $parcalar[2] . '.0/24';
-		}
-		return $ip;
+		return WPGK_Util::ip_blogu( $ip );
 	}
 
 	/**
@@ -482,15 +549,20 @@ class WPGK_Logger {
 		$tablo = $wpdb->prefix . self::TABLO;
 		$tut   = max( 100, (int) $tut );
 
-		// N. en güncel kaydın id eşiğini bul.
-		$esik = $wpdb->get_var(
-			$wpdb->prepare( "SELECT id FROM {$tablo} ORDER BY id DESC LIMIT 1 OFFSET %d", $tut )
-		);
-
-		if ( $esik ) {
-			$wpdb->query(
-				$wpdb->prepare( "DELETE FROM {$tablo} WHERE id <= %d", (int) $esik )
+		// Ziyaretçi kaynaklı olaylar ile diğerleri (hesap, dosya, ajan ...) ayrı budanır:
+		// bir istek seli, saldırının asıl kanıtını günlükten silemesin.
+		$liste = "'" . implode( "','", array_map( 'esc_sql', self::$ziyaretci_modulleri ) ) . "'";
+		foreach ( array( 'IN', 'NOT IN' ) as $islec ) {
+			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Tablo adı, işleç ve modül listesi sabittir.
+			$esik = $wpdb->get_var(
+				$wpdb->prepare( "SELECT id FROM {$tablo} WHERE modul {$islec} ({$liste}) ORDER BY id DESC LIMIT 1 OFFSET %d", $tut )
 			);
+			if ( $esik ) {
+				$wpdb->query(
+					$wpdb->prepare( "DELETE FROM {$tablo} WHERE modul {$islec} ({$liste}) AND id <= %d", (int) $esik )
+				);
+			}
+			// phpcs:enable
 		}
 	}
 }
