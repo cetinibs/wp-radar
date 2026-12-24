@@ -872,7 +872,9 @@ dogrula( '"Ford Escort" yazısı yayında kaldı', 'publish' === get_post_status
 dogrula( 'Kumar sayfası taslağa alındı', 'draft' === get_post_status( $kotu ) );
 dogrula( 'Ön yüzde "Ford Escort" bağlantısı silinmiyor', false !== strpos( WPGK_Plugin::instance()->content_guard->render_link_temizle( '<a href="/escort">Ford Escort</a>' ), '<a' ) );
 WPGK_Plugin::instance()->vuln_scan->surum_denetle();
-dogrula( 'Güvensiz çekirdek sürümü bildirildi', 1 === olay_var( 'guvensiz_surum_wordpress' ) );
+// lab-mu.php'deki sahte yanıt yalnızca bu iki sürümü "insecure" sayar; güncel sürümde uyarı olmamalı.
+$guvensiz = in_array( $GLOBALS['wp_version'], array( '7.0.1', '7.0.3' ), true );
+dogrula( 'Güvensiz çekirdek sürümü bildiriliyor, güncel sürüm bildirilmiyor', ( $guvensiz ? 1 : 0 ) === olay_var( 'guvensiz_surum_wordpress' ) );
 dogrula( 'Sürüm denetimi site adresini göndermiyor', 'CK-Radar-Security' === file_get_contents( WP_CONTENT_DIR . '/lab-ua.log' ) );
 
 sifirla( array( 'sahte_admin_otomatik' => 1 ) );
