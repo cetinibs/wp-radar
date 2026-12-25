@@ -159,11 +159,17 @@ class WPGK_Behavior_Guard {
 	 */
 	protected static function kapsam( $yol ) {
 		$cozuk = strtolower( rawurldecode( (string) $yol ) );
+		// Aşağıdaki ayrıcalıklar yalnızca WordPress'in o ucu GERÇEKTEN sunduğu adrese
+		// tanınır. Yolun herhangi bir yerine ya da bir parametreye bakılsaydı, saldırgan
+		// isteğine "?wc-api=x" ekleyerek onaylanmış her kuraldan kaçabilirdi.
+		$ana    = rtrim( strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) ), '/' );
+		$goreli = '' === $ana || 0 === strpos( $cozuk, $ana . '/' ) ? (string) substr( $cozuk, strlen( $ana ) ) : $cozuk;
+		$goreli = preg_replace( '#^/index\.php(?=/|$)#', '', $goreli );
 		$sayfa = isset( $GLOBALS['pagenow'] ) ? $GLOBALS['pagenow'] : '';
 		if ( 'wp-login.php' === $sayfa ) {
 			return 'giris';
 		}
-		if ( ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) || '/xmlrpc.php' === substr( $cozuk, -11 ) ) {
+		if ( ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) || '/xmlrpc.php' === $goreli ) {
 			return 'xmlrpc';
 		}
 		// Doğrudan çağrılan, sunucuda GERÇEKTEN var olan bir betik (bir eklentinin ödeme
@@ -171,16 +177,14 @@ class WPGK_Behavior_Guard {
 		if ( 'index.php' !== $sayfa ) {
 			return 'ozel';
 		}
-		$ana = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) );
-		// phpcs:disable WordPress.Security.NonceVerification -- Yalnızca parametrenin varlığına bakılır.
-		if ( is_admin() || isset( $_GET['wc-api'] ) || isset( $_GET['wc-ajax'] ) || false !== strpos( $cozuk, '/wc-api/' ) ) {
+		// WooCommerce'in ?wc-api= ve ?wc-ajax= uçları ana sayfa adresinde çalışır; o da aşağıda ayrılır.
+		if ( is_admin() || 0 === strpos( $goreli, '/wc-api/' ) ) {
 			return 'ozel';
 		}
-		if ( isset( $_GET['rest_route'] ) || false !== strpos( $cozuk, '/' . strtolower( rest_get_url_prefix() ) . '/' ) ) {
+		if ( ! empty( $_GET['rest_route'] ) || 0 === strpos( $goreli . '/', '/' . strtolower( rest_get_url_prefix() ) . '/' ) ) { // phpcs:ignore WordPress.Security.NonceVerification -- Yalnızca parametrenin varlığına bakılır.
 			return 'rest';
 		}
-		// phpcs:enable
-		if ( '' === $cozuk || rtrim( $cozuk, '/' ) === rtrim( $ana, '/' ) || rtrim( $ana, '/' ) . '/index.php' === $cozuk ) {
+		if ( '' === trim( $goreli, '/' ) || $cozuk === $ana ) {
 			return 'ozel';
 		}
 		return self::kesif_yolu_mu( $cozuk ) ? 'kesif' : 'diger';
@@ -407,8 +411,14 @@ class WPGK_Behavior_Guard {
 
 	/**
 	 * Süresi dolmamış kurallar.
+	 *
+	 * @param bool $taze Listeyi DEĞİŞTİRECEK olan, önbelleği atlayıp güncel hâlini okur.
 	 */
-	public static function kurallar() {
+	public static function kurallar( $taze = false ) {
+		if ( $taze ) {
+			wp_cache_delete( 'alloptions', 'options' );
+			wp_cache_delete( self::KURAL_SECENEK, 'options' );
+		}
 		$kurallar = get_option( self::KURAL_SECENEK, array() );
 		$etkin    = array();
 		foreach ( is_array( $kurallar ) ? $kurallar : array() as $id => $k ) {

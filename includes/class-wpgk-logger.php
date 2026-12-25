@@ -101,6 +101,37 @@ class WPGK_Logger {
 	}
 
 	/**
+	 * Sayaç tablosunda süreli bir kilit alır; doluysa en çok $bekle saniye bekler.
+	 *
+	 * sayac_arttir() burada kullanılamaz: artırma ile okuma ayrı sorgudur ve iki süreç
+	 * de "2" görüp kilidi hiç alamayabilir. INSERT IGNORE tek adımda karar verir.
+	 *
+	 * @return int Kilidin sahiplik numarası; alınamadıysa 0.
+	 */
+	public static function kilit_al( $anahtar, $ttl, $bekle = 5 ) {
+		global $wpdb;
+		$tablo   = $wpdb->prefix . self::SAYAC_TABLO;
+		$anahtar = substr( (string) $anahtar, 0, 64 );
+		$no      = wp_rand( 1, 2000000000 );
+		$son     = microtime( true ) + $bekle;
+		do {
+			// Yarıda kalan bir sürecin bıraktığı kilit süresi dolunca düşer.
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$tablo} WHERE anahtar = %s AND biten < %d", $anahtar, time() ) );
+			if ( 1 === $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$tablo} (anahtar, sayi, biten) VALUES (%s, %d, %d)", $anahtar, $no, time() + $ttl ) ) ) {
+				return $no;
+			}
+			usleep( 100000 );
+		} while ( microtime( true ) < $son );
+		return 0;
+	}
+
+	/** Kilidi yalnızca sahibi bırakabilir. */
+	public static function kilit_birak( $anahtar, $no ) {
+		global $wpdb;
+		$wpdb->delete( $wpdb->prefix . self::SAYAC_TABLO, array( 'anahtar' => substr( (string) $anahtar, 0, 64 ), 'sayi' => (int) $no ), array( '%s', '%d' ) );
+	}
+
+	/**
 	 * Süresi geçmiş sayaç satırlarını temizler (günlük bakım).
 	 */
 	public static function sayac_buda() {

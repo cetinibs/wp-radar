@@ -66,7 +66,7 @@ Core file integrity uses WordPress's own get_core_checksums() (api.wordpress.org
 
 == Privacy ==
 
-Behavior analysis stores a summary of requests in your own database for 7 days: request type, method, browser identity, and path. The query string is not stored; numbers, email addresses, and token-like parts of the path are masked. The IP address itself is not stored in this summary, only a keyed hash of it, which is still pseudonymous personal data under laws such as the GDPR. Normal page views are sampled, not recorded one by one. The separate security event log contains the IP addresses of attackers.
+Behavior analysis stores a summary of requests in your own database for 7 days: request type, method, browser identity, and path. The query string is not stored; numbers, email addresses, and token-like parts of the path are masked. The IP address itself is not stored in this summary, only a keyed hash of it, which is still pseudonymous personal data under laws such as the GDPR. Findings, which contain a browser identity and may contain such a hash, are deleted 7 days after they were last seen. This cleanup also runs while behavior analysis is turned off, but not while the plugin is deactivated; uninstalling the plugin deletes all of this data. Normal page views are sampled, not recorded one by one. The separate security event log contains the IP addresses of attackers.
 
 == Installation ==
 

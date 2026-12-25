@@ -32,12 +32,12 @@ class WPGK_Behavior_Page {
 				$sonuc = true === $cevap ? 'Kural uygulandı. 24 saat sonra kendiliğinden kalkacak.' : $cevap;
 				break;
 			case 'yoksay':
-				WPGK_Behavior_Analysis::yoksay( $id );
-				$sonuc = 'Bulgu yoksayıldı. Aynı kaynağın aynı davranışı 7 gün bildirilmeyecek; kaynak tek bir tarayıcı kimliği değilse bu, aynı türdeki bütün artışlar için geçerlidir. Saldırı kritik düzeye çıkarsa yine bildirilir.';
+				$cevap = WPGK_Behavior_Analysis::yoksay( $id );
+				$sonuc = true !== $cevap ? $cevap : 'Bulgu yoksayıldı. Aynı kaynağın aynı davranışı en çok 7 gün bildirilmeyecek; kaynak tek bir tarayıcı kimliği değilse bu, aynı türdeki bütün artışlar için geçerlidir. Saldırı kritik düzeye çıkarsa yine bildirilir.';
 				break;
 			case 'kaldir':
-				WPGK_Behavior_Analysis::kaldir( $id );
-				$sonuc = 'Kural kaldırıldı.';
+				$cevap = WPGK_Behavior_Analysis::kaldir( $id );
+				$sonuc = true === $cevap ? 'Kural kaldırıldı.' : $cevap;
 				break;
 		}
 		set_transient( 'wpgk_davranis_sonuc_' . get_current_user_id(), $sonuc, 60 );

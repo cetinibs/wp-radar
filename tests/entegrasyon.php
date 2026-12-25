@@ -980,6 +980,7 @@ function dav_tarama( $ua = DAV_BETIK ) {
 }
 
 bolum( 'Davranış: toplama' );
+$yazi_yolu = wp_parse_url( get_permalink( 1 ), PHP_URL_PATH ); // Dile göre /hello-world/ ya da /merhaba-dunya/.
 WPGK_Logger::tablo_olustur();
 $wpdb->last_error = '';
 WPGK_Logger::tablo_olustur();
@@ -999,14 +1000,14 @@ foreach ( array(
 $bos = false;
 for ( $i = 0; $i < 2 && ! $bos; $i++ ) { // 1/500 örnek oranında rastlantıya karşı bir kez yinelenir.
 	dav_sifirla( 5, 0 );
-	istek( '/hello-world/?gizli=1' );
+	istek( $yazi_yolu . '?gizli=1' );
 	istek( '/' );
 	$bos = 0 === dav_say();
 }
 dogrula( 'Örneğe girmeyen sayfa görüntülemesi yazmıyor', $bos );
 update_option( 'wpgk_davranis_durum', array( 'oran' => 1 ) + get_option( 'wpgk_davranis_durum' ), true );
-istek( '/hello-world/?gizli=1', array( 'ip' => '46.1.2.3' ) );
-istek( '/hello-world/?gizli=2', array( 'ip' => '46.1.2.3' ) );
+istek( $yazi_yolu . '?gizli=1', array( 'ip' => '46.1.2.3' ) );
+istek( $yazi_yolu . '?gizli=2', array( 'ip' => '46.1.2.3' ) );
 $s = $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}wpgk_trafik", ARRAY_A );
 dogrula( 'Aynı ziyaret tek satırda toplanıyor', 1 === count( $s ) && 2 === (int) $s[0]['adet'] && 'normal' === $s[0]['tur'], $s );
 dogrula( 'IP ve sorgu dizesi kayda girmiyor', false === strpos( json_encode( $s ), '46.1.2.3' ) && false === strpos( json_encode( $s ), 'gizli' ) );
@@ -1030,7 +1031,7 @@ foreach ( array( WPGK_Behavior_Guard::dilim(), WPGK_Behavior_Guard::dilim() + 1 
 	$wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->prefix}wpgk_sayaclar (anahtar, sayi, biten) VALUES (%s, 2000, %d) ON DUPLICATE KEY UPDATE sayi = 2000", 'dav_s_' . $d, time() + 900 ) );
 }
 istek( '/.env' );
-istek( '/hello-world/' );
+istek( $yazi_yolu );
 dogrula( 'Şüpheli kotası dolunca şüpheli yazılmıyor, normal örnek yazılıyor', 0 === dav_say( "tur='kesif'" ) && 1 === dav_say( "tur='normal'" ) );
 dav_sifirla( 5, 0, array( 'ip_kara_liste' => '46.9.9.9' ) );
 $y = istek( '/.env', array( 'ip' => '46.9.9.9' ) );
@@ -1084,7 +1085,7 @@ foreach ( array(
 	'tarama'    => array( '/.env', DAV_BETIK ),
 	'yeni yol'  => array( '/shell.php', DAV_BETIK ),
 	'chrome'    => array( '/.env', DAV_CHROME ),
-	'yazı'      => array( '/hello-world/', DAV_BETIK ),
+	'yazı'      => array( $yazi_yolu, DAV_BETIK ),
 	'ana sayfa' => array( '/', DAV_BETIK ),
 	'giriş'     => array( '/wp-login.php', DAV_BETIK ),
 ) as $ad => $i ) {
@@ -1092,6 +1093,16 @@ foreach ( array(
 	$kod[ $ad ] = $y['kod'];
 }
 dogrula( 'Kural yalnızca taramayı engelliyor', array( 'tarama' => 403, 'yeni yol' => 403, 'chrome' => 404, 'yazı' => 200, 'ana sayfa' => 200, 'giriş' => 200 ) === $kod, $kod );
+$kod = array();
+foreach ( array( '/.env?wc-api=x', '/.env?wc-ajax=x', '/.env?rest_route=', '/.env/wc-api/x', '/.env/wp-json/x', '/.env/xmlrpc.php', '/?wc-api=x', '/wc-api/banka/', '/wp-json/' ) as $yol ) {
+	$y           = istek( $yol, array( 'ip' => '46.78.1.2', 'ua' => DAV_BETIK ) );
+	$kod[ $yol ] = 403 === $y['kod'];
+}
+dogrula( 'Parametre ya da yol eki kuraldan kaçırmıyor, gerçek ödeme ve REST uçları açık', array( true, true, true, true, true, true, false, false, false ) === array_values( $kod ), $kod );
+WPGK_Logger::sayac_sifirla( 'dkural_' . $id );
+foreach ( array( '/.env', '/shell.php' ) as $yol ) {
+	istek( $yol, array( 'ip' => '46.78.1.1', 'ua' => DAV_BETIK ) );
+}
 $c = $oturum;
 $y = istek( '/.env', array( 'ip' => '45.81.1.1', 'ua' => DAV_BETIK ), $c );
 dogrula( 'Yönetici oturumu kuraldan muaf', 404 === $y['kod'], $y['kod'] );
@@ -1332,6 +1343,74 @@ if ( function_exists( 'wp_ai_client_prompt' ) ) {
 	$b = dav_cozumle();
 	dogrula( 'Günlük 10 istem sınırı aşılmıyor', 1 === WPGK_Lab_Model::$cagri && '' === $b[0]['yorum'], WPGK_Lab_Model::$cagri );
 }
+
+bolum( 'Davranış: eşzamanlılık' );
+dav_sifirla();
+$tarama();
+$no = WPGK_Logger::kilit_al( 'dav_liste', 60 );
+dogrula( 'Kilit ikinci kez alınamıyor, başkası bırakamıyor', $no > 0 && 0 === WPGK_Logger::kilit_al( 'dav_liste', 60, 0 ) && null === WPGK_Logger::kilit_birak( 'dav_liste', $no + 1 ) && 0 === WPGK_Logger::kilit_al( 'dav_liste', 60, 0 ) );
+$b   = dav_cozumle();
+$son = get_option( 'wpgk_davranis_durum' );
+dogrula( 'Liste kilitliyken dilim atlanmıyor, sonraya kalıyor', array() === $b && WPGK_Behavior_Guard::dilim() - 1 === $son['son'], $son );
+WPGK_Logger::kilit_birak( 'dav_liste', $no );
+$b = dav_bul( dav_cozumle(), 'kesif' );
+dogrula( 'Kilit kalkınca aynı dilim çözümleniyor', $b && $b['kural'], $b );
+$id = dav_kimlik( 'kesif' );
+$no = WPGK_Logger::kilit_al( 'dav_liste', 60 );
+$c  = WPGK_Behavior_Analysis::uygula( $id );
+$l  = WPGK_Behavior_Analysis::bulgular();
+dogrula( 'Kilitliyken karar uygulanmıyor ve yöneticiye söyleniyor', WPGK_Behavior_Analysis::MESGUL === $c && 'yeni' === $l[ $id ]['durum'] && ! get_option( 'wpgk_davranis_kurallar' ), $c );
+$wpdb->query( "UPDATE {$wpdb->prefix}wpgk_sayaclar SET biten = 1 WHERE anahtar = 'dav_liste'" );
+$kural = array( 'eylem' => 'engelle', 'kosul' => array( 'kapsam' => 'kesif' ), 'ua' => '', 'bas' => time(), 'bitis' => time() + 900 );
+update_option( 'wpgk_davranis_kurallar', array( 'abc' => $kural ), true );
+get_option( 'wpgk_davranis_kurallar' ); // Bu sürecin önbelleğinde "abc" var.
+$pan = istek( '/wp-admin/admin.php?page=wpgk-davranis', array( 'ip' => '45.81.1.1' ), $oturum );
+preg_match( '/name="wpgk_davranis_nonce" value="([^"]+)"/', $pan['govde'], $m );
+istek( '/wp-admin/admin.php?page=wpgk-davranis', array( 'ip' => '45.81.1.1', 'govde' => array( 'wpgk_davranis_nonce' => $m[1], 'wpgk_bulgu' => 'abc', 'wpgk_karar' => 'kaldir' ) ), $oturum );
+$c = WPGK_Behavior_Analysis::uygula( $id );
+dogrula( 'Başka yöneticinin kaldırdığı kural geri gelmiyor; süresi geçmiş kilit engellemiyor', true === $c && array( $id ) === array_keys( WPGK_Behavior_Guard::kurallar( true ) ), array( $c, get_option( 'wpgk_davranis_kurallar' ) ) );
+
+bolum( 'Davranış: Jetpack' );
+$jetpack = function ( $liste ) {
+	$liste[] = 'jetpack/jetpack.php';
+	return $liste;
+};
+$xml_sel = function () {
+	for ( $i = 0; $i < 40; $i++ ) {
+		dav_satir( array( 'tur' => 'giris_hata', 'kapsam' => 'xmlrpc', 'yontem' => 'POST', 'kalip' => '/xmlrpc.php', 'ua' => 'istemci-' . $i ) );
+	}
+};
+dav_sifirla();
+$xml_sel();
+$b = dav_bul( dav_cozumle(), 'giris_hata' );
+dogrula( 'Kontrol: Jetpack yokken genel XML-RPC kuralı öneriliyor', $b && $b['kural'] && ! isset( $b['kural']['kosul']['ua_ozet'] ), $b );
+add_filter( 'option_active_plugins', $jetpack );
+$c = WPGK_Behavior_Analysis::uygula( dav_kimlik( 'giris_hata' ) );
+dogrula( 'Jetpack sonradan kurulduysa öneri uygulanmıyor', true !== $c && false !== strpos( $c, 'Jetpack' ) && ! get_option( 'wpgk_davranis_kurallar' ), $c );
+dav_sifirla();
+$xml_sel();
+$b = dav_bul( dav_cozumle(), 'giris_hata' );
+dogrula( 'Jetpack etkinken genel XML-RPC kuralı önerilmiyor', $b && null === $b['kural'] && false !== strpos( $b['neden'], 'Jetpack' ), $b );
+remove_filter( 'option_active_plugins', $jetpack );
+
+bolum( 'Davranış: saklama süresi' );
+dav_sifirla( 5, 0 );
+$d     = WPGK_Behavior_Guard::dilim();
+$bulgu = function ( $son ) {
+	return array( 'anahtar' => 'kesif|x', 'tur' => 'kesif', 'durum' => 'yoksayildi', 'ilk' => $son, 'karar' => $son, 'seviye' => 'uyari', 'ua' => DAV_BETIK, 'yorum' => '', 'kural' => null, 'neden' => '', 'istek' => 1, 'ip' => 1, 'deger' => 1, 'esik' => 1, 'filtre' => array( 'turler' => array( 'kesif' ), 'bas' => $son, 'son' => $son ) );
+};
+dav_satir( array( 'dilim' => $d - 1100 ) );
+dav_satir( array( 'dilim' => $d - 900 ) );
+update_option( 'wpgk_davranis_bulgular', array( 'e1' => $bulgu( $d - 1100 ), 'y1' => $bulgu( $d - 900 ) ), false );
+update_option( 'wpgk_davranis_kurallar', array( 'bitti' => array( 'bitis' => time() - 5 ) + $kural, 'surer' => $kural ), true );
+ayarla( array( 'davranis_analizi' => 0 ) );
+wp_clear_scheduled_hook( 'wpgk_davranis_analiz' );
+wp_schedule_event( time() - 5, 'wpgk_on_dakika', 'wpgk_davranis_analiz' );
+istek( '/wp-cron.php?doing_wp_cron' );
+wp_cache_flush();
+dogrula( 'Analiz kapalıyken de 7 günden eski kayıt, bulgu ve biten kural siliniyor, yenisi kalıyor', 1 === dav_say() && array( 'y1' ) === array_keys( WPGK_Behavior_Analysis::bulgular() ) && array( 'surer' ) === array_keys( get_option( 'wpgk_davranis_kurallar' ) ), array( dav_say(), array_keys( WPGK_Behavior_Analysis::bulgular() ), get_option( 'wpgk_davranis_kurallar' ) ) );
+
+delete_option( 'wpgk_davranis_kurallar' );
 
 bolum( 'Davranış: yükseltme ve kapatma' );
 sifirla( array( 'davranis_analizi' => 0 ) );

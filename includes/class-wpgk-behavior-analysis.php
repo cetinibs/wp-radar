@@ -40,10 +40,11 @@ class WPGK_Behavior_Analysis {
 	const OZET_SECENEK  = 'wpgk_davranis_ozet';
 	const BULGU_SECENEK = 'wpgk_davranis_bulgular';
 
+	const MESGUL = 'Aynı anda başka bir işlem sürüyor; hiçbir şey değiştirilmedi. Lütfen yeniden deneyin.';
+
 	public function __construct() {
-		if ( WPGK_Behavior_Guard::aktif() ) {
-			add_action( 'wpgk_davranis_analiz', array( __CLASS__, 'calistir' ), 10, 0 );
-		}
+		// Analiz kapalıyken de çalışır: eski kayıtların silinmesi kapatmayla durmamalı.
+		add_action( 'wpgk_davranis_analiz', array( __CLASS__, 'calistir' ), 10, 0 );
 	}
 
 	/**
@@ -72,7 +73,11 @@ class WPGK_Behavior_Analysis {
 	 */
 	public static function calistir( $simdi = null ) {
 		$simdiki = WPGK_Behavior_Guard::dilim( $simdi );
-		$durum   = get_option( WPGK_Behavior_Guard::DURUM_SECENEK, array() );
+		if ( ! WPGK_Behavior_Guard::aktif() ) {
+			self::buda( $simdiki );
+			return array();
+		}
+		$durum = get_option( WPGK_Behavior_Guard::DURUM_SECENEK, array() );
 		if ( ! is_array( $durum ) || empty( $durum['bas'] ) ) {
 			$durum = array( 'bas' => $simdiki, 'son' => $simdiki - 1, 'oran' => 5 );
 		}
@@ -84,10 +89,14 @@ class WPGK_Behavior_Analysis {
 
 		$yeni = array();
 		for ( $d = max( $durum['son'] + 1, $simdiki - self::TELAFI ); $d < $simdiki; $d++ ) {
-			$yeni = array_merge( $yeni, self::dilim_cozumle( $d, (int) $durum['bas'] ) );
+			$sonuc = self::dilim_cozumle( $d, (int) $durum['bas'] );
+			if ( null === $sonuc ) {
+				break; // Bulgu listesi kilitliydi: bu dilim sonraki çalışmada yeniden ele alınır.
+			}
+			$yeni = array_merge( $yeni, $sonuc );
 		}
 
-		$durum['son']  = $simdiki - 1;
+		$durum['son']  = $d - 1;
 		$durum['oran'] = self::ornek_orani( $simdiki );
 		update_option( WPGK_Behavior_Guard::DURUM_SECENEK, $durum, true );
 		self::buda( $simdiki );
@@ -101,7 +110,7 @@ class WPGK_Behavior_Analysis {
 	/**
 	 * Tek bir dilimi çözümler.
 	 *
-	 * @return string[] Yeni oluşan bulguların kimlikleri.
+	 * @return string[]|null Yeni oluşan bulguların kimlikleri; bulgular yazılamadıysa null.
 	 */
 	protected static function dilim_cozumle( $dilim, $bas ) {
 		$sayilar = self::sayilar( $dilim );
@@ -148,7 +157,14 @@ class WPGK_Behavior_Analysis {
 		}
 		update_option( self::OZET_SECENEK, $ozet, false );
 
-		return $adaylar ? self::bulgulari_yaz( $adaylar, $dilim ) : array();
+		if ( ! $adaylar ) {
+			return array();
+		}
+		return self::kilitli(
+			function () use ( $adaylar, $dilim ) {
+				return self::bulgulari_yaz( $adaylar, $dilim );
+			}
+		);
 	}
 
 	/**
@@ -377,6 +393,12 @@ class WPGK_Behavior_Analysis {
 	 * @return true|string Güvenliyse true, değilse nedeni.
 	 */
 	protected static function guvenli_mi( $kosul, $dilim, $haric ) {
+		// Jetpack seyrek bağlandığı için kayıtlarda görünmeyebilir. Denetim burada durur:
+		// hem öneride hem "Uygula" anında çalışır, Jetpack arada kurulmuş olsa bile.
+		$xmlrpc = ( isset( $kosul['kapsam'] ) && 'xmlrpc' === $kosul['kapsam'] ) || ( isset( $kosul['kalip'] ) && '/xmlrpc.php' === substr( $kosul['kalip'], -11 ) );
+		if ( $xmlrpc && ! isset( $kosul['ua_ozet'] ) && WPGK_Util::jetpack_etkin_mi() ) {
+			return 'Jetpack bağlantısı xmlrpc.php üzerinden çalışıyor; genel bir kural onu da keserdi.';
+		}
 		$durum = get_option( WPGK_Behavior_Guard::DURUM_SECENEK, array() );
 		if ( empty( $durum['bas'] ) || $dilim - (int) $durum['bas'] < self::OGRENME ) {
 			return 'Site trafiği henüz öğreniliyor (3 gün gerekir); kural güvenle denenemiyor.';
@@ -444,7 +466,7 @@ class WPGK_Behavior_Analysis {
 		if ( $acik && $uc && 'rest' !== $yol->kapsam ) {
 			$adaylar[] = array( 'eylem' => 'engelle', 'kosul' => array( 'yontem' => $yol->yontem, 'kalip' => $yol->kalip ) );
 		}
-		if ( 'kesif' === $kap->kapsam || ( 'xmlrpc' === $kap->kapsam && ! WPGK_Util::jetpack_etkin_mi() ) ) {
+		if ( in_array( $kap->kapsam, array( 'kesif', 'xmlrpc' ), true ) ) {
 			$adaylar[] = array( 'eylem' => 'engelle', 'kosul' => array( 'kapsam' => $kap->kapsam ) );
 		}
 		foreach ( $adaylar as $i => $a ) {
@@ -501,6 +523,24 @@ class WPGK_Behavior_Analysis {
 
 	/* ===================== BULGULAR ===================== */
 
+	/**
+	 * Bulgu ve kural listelerini oku-değiştir-yaz işlemlerini sıraya sokar. Görev ile
+	 * yöneticiler aynı anda yazarsa biri diğerinin kararını geri alabilirdi.
+	 *
+	 * @return mixed İşlemin sonucu; kilit alınamadıysa null.
+	 */
+	protected static function kilitli( $islem ) {
+		$no = WPGK_Logger::kilit_al( 'dav_liste', 120 );
+		if ( ! $no ) {
+			return null;
+		}
+		try {
+			return $islem();
+		} finally {
+			WPGK_Logger::kilit_birak( 'dav_liste', $no );
+		}
+	}
+
 	public static function bulgular() {
 		// Görev ile panel ayrı süreçlerdir; önbellekteki eski liste yeni kararı ezmesin.
 		wp_cache_delete( self::BULGU_SECENEK, 'options' );
@@ -512,7 +552,7 @@ class WPGK_Behavior_Analysis {
 		global $wpdb;
 		$tablo  = WPGK_Behavior_Guard::tablo();
 		$liste  = self::bulgular();
-		$aktif  = WPGK_Behavior_Guard::kurallar();
+		$aktif  = WPGK_Behavior_Guard::kurallar( true );
 		$yeni   = array();
 		$kayit  = array();
 
@@ -651,6 +691,15 @@ class WPGK_Behavior_Analysis {
 	 * @return true|string Başarılıysa true, değilse nedeni.
 	 */
 	public static function uygula( $id ) {
+		$sonuc = self::kilitli(
+			function () use ( $id ) {
+				return self::uygula_kilitli( $id );
+			}
+		);
+		return null === $sonuc ? self::MESGUL : $sonuc;
+	}
+
+	protected static function uygula_kilitli( $id ) {
 		$liste = self::bulgular();
 		if ( empty( $liste[ $id ]['kural'] ) || 'yeni' !== $liste[ $id ]['durum'] ) {
 			return 'Bu öneri artık geçerli değil.';
@@ -667,7 +716,7 @@ class WPGK_Behavior_Analysis {
 			}
 		}
 		$sure              = max( 600, min( 7 * DAY_IN_SECONDS, (int) apply_filters( 'wpgk_davranis_kural_suresi', self::KURAL_SURE_SN ) ) );
-		$kurallar          = WPGK_Behavior_Guard::kurallar();
+		$kurallar          = WPGK_Behavior_Guard::kurallar( true );
 		$kurallar[ $id ]   = array( 'eylem' => $k['eylem'], 'kosul' => $k['kosul'], 'ua' => $k['ua'], 'bas' => time(), 'bitis' => time() + $sure );
 		update_option( WPGK_Behavior_Guard::KURAL_SECENEK, $kurallar, true );
 		$liste[ $id ]['durum'] = 'uygulandi';
@@ -677,24 +726,43 @@ class WPGK_Behavior_Analysis {
 		return true;
 	}
 
-	/** Bulguyu kapatır; aynı kaynağın aynı davranışı 7 gün yeniden bildirilmez. */
+	/**
+	 * Bulguyu kapatır; bulgu silinene kadar (en çok 7 gün) aynı kaynağın aynı davranışı
+	 * yeniden bildirilmez.
+	 *
+	 * @return true|string Başarılıysa true, değilse nedeni.
+	 */
 	public static function yoksay( $id ) {
-		$liste = self::bulgular();
-		if ( isset( $liste[ $id ] ) && 'yeni' === $liste[ $id ]['durum'] ) {
-			$liste[ $id ]['durum'] = 'yoksayildi';
-			$liste[ $id ]['karar'] = WPGK_Behavior_Guard::dilim();
-			update_option( self::BULGU_SECENEK, $liste, false );
-		}
+		$sonuc = self::kilitli(
+			function () use ( $id ) {
+				$liste = self::bulgular();
+				if ( ! isset( $liste[ $id ] ) || 'yeni' !== $liste[ $id ]['durum'] ) {
+					return 'Bu bulgu artık karar beklemiyor.';
+				}
+				$liste[ $id ]['durum'] = 'yoksayildi';
+				$liste[ $id ]['karar'] = WPGK_Behavior_Guard::dilim();
+				update_option( self::BULGU_SECENEK, $liste, false );
+				return true;
+			}
+		);
+		return null === $sonuc ? self::MESGUL : $sonuc;
 	}
 
+	/** @return true|string Başarılıysa true, değilse nedeni. */
 	public static function kaldir( $id ) {
-		$kurallar = WPGK_Behavior_Guard::kurallar();
-		if ( isset( $kurallar[ $id ] ) ) {
-			$metin = self::kural_metni( $kurallar[ $id ] );
-			unset( $kurallar[ $id ] );
-			update_option( WPGK_Behavior_Guard::KURAL_SECENEK, $kurallar, true );
-			WPGK_Logger::kaydet( 'davranis', 'davranis_kural_kaldirildi', $metin, 'bilgi' );
-		}
+		$sonuc = self::kilitli(
+			function () use ( $id ) {
+				$kurallar = WPGK_Behavior_Guard::kurallar( true );
+				if ( isset( $kurallar[ $id ] ) ) {
+					$metin = self::kural_metni( $kurallar[ $id ] );
+					unset( $kurallar[ $id ] );
+					update_option( WPGK_Behavior_Guard::KURAL_SECENEK, $kurallar, true );
+					WPGK_Logger::kaydet( 'davranis', 'davranis_kural_kaldirildi', $metin, 'bilgi' );
+				}
+				return true;
+			}
+		);
+		return null === $sonuc ? self::MESGUL : $sonuc;
 	}
 
 	/* ===================== BAKIM ===================== */
@@ -731,6 +799,26 @@ class WPGK_Behavior_Analysis {
 			$wpdb->query( $wpdb->prepare( "DELETE FROM {$tablo} WHERE dilim < %d AND tur NOT IN ({$normal}) LIMIT 50000", $simdiki - $yas ) );
 		}
 		// phpcs:enable
+
+		// Bulgu ve kurallar da tarayıcı kimliği ile adres özeti taşır; aynı süreye tabidir.
+		self::kilitli(
+			function () use ( $simdiki ) {
+				$liste = self::bulgular();
+				$kalan = array_filter(
+					$liste,
+					function ( $b ) use ( $simdiki ) {
+						return $b['filtre']['son'] > $simdiki - self::PENCERE;
+					}
+				);
+				if ( count( $kalan ) !== count( $liste ) ) {
+					update_option( self::BULGU_SECENEK, $kalan, false );
+				}
+				$etkin = WPGK_Behavior_Guard::kurallar( true );
+				if ( count( $etkin ) !== count( (array) get_option( WPGK_Behavior_Guard::KURAL_SECENEK, array() ) ) ) {
+					update_option( WPGK_Behavior_Guard::KURAL_SECENEK, $etkin, true );
+				}
+			}
+		);
 	}
 
 	/* ===================== YAPAY ZEKÂ YORUMU ===================== */
@@ -776,10 +864,14 @@ class WPGK_Behavior_Analysis {
 			return;
 		}
 		// Yanıt beklenirken yönetici karar vermiş olabilir: liste yeniden okunur.
-		$liste = self::bulgular();
-		if ( isset( $liste[ $id ] ) ) {
-			$liste[ $id ]['yorum'] = WPGK_Util::kes( sanitize_textarea_field( wp_strip_all_tags( $metin ) ), 0, 600 );
-			update_option( self::BULGU_SECENEK, $liste, false );
-		}
+		self::kilitli(
+			function () use ( $id, $metin ) {
+				$liste = self::bulgular();
+				if ( isset( $liste[ $id ] ) ) {
+					$liste[ $id ]['yorum'] = WPGK_Util::kes( sanitize_textarea_field( wp_strip_all_tags( $metin ) ), 0, 600 );
+					update_option( self::BULGU_SECENEK, $liste, false );
+				}
+			}
+		);
 	}
 }
