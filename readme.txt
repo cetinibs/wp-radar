@@ -2,9 +2,9 @@
 Contributors: cetinpim
 Tags: security, firewall, malware, ai agent, brute force
 Requires at least: 5.0
-Tested up to: 7.0
+Tested up to: 7.2
 Requires PHP: 7.0
-Stable tag: 3.0.0
+Stable tag: 3.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,6 +16,7 @@ CK Radar Security stops intrusion attempts across multiple layers:
 
 * **AI agent firewall** — An agent connected with an application password normally receives every permission of that user. This module limits it to content work: agents cannot create users, change settings, install plugins, edit the theme or menus, or issue new application passwords, over REST, batch requests, XML-RPC, the Abilities API, or MCP. Three policies (monitor, protected, read-only), write and delete brakes per agent (120 writes and 20 deletes in 10 minutes), and an audit trail. Prompts sent through the WordPress AI client are stopped if they contain secrets such as wp-config keys, and prompts triggered by visitors are rate limited.
 * **Distributed-attack (swarm) protection** — Counts attacks per IP, per network block, and for the whole site. A network block that attacks the login page loses access to the login page only. When many addresses attack together, the login form asks the browser for a small proof-of-work calculation; there is no image puzzle and no external service.
+* **Behavior analysis** — Every 10 minutes, compares requests with the normal traffic of the same site: probing for sensitive files, exploit attempts, failed logins, rejected API requests, and requests for missing pages. Also links these steps when they come from the same source, for example probing followed by exploit attempts and password guessing. When it can describe an attack without using an IP address, it proposes a temporary rule and first replays it against the traffic recorded in the last 7 days; a rule that would have touched normal visitors is not proposed. Nothing is blocked until an administrator clicks "Uygula" (Apply), and an applied rule ends after 24 hours. Blocking rules are proposed only after 3 days of learning. Pages served from a cache are not seen by the plugin, so they are missing from this comparison.
 * **Virtual patches** — Repeats the fix for known, exploited vulnerabilities on sites that have not been updated yet: CVE-2026-63030 (REST batch), CVE-2026-60137 (author__not_in SQL injection), CVE-2026-64638 (login error HTML injection), plus role restrictions on file actions of Slider Revolution and Betheme. This buys time; it does not replace the update.
 * **Version check** — Checks once a day whether the installed WordPress version is marked insecure by WordPress.org.
 * **AI crawlers (optional)** — Blocks or lists AI training bots in robots.txt. OFF by default because it affects how visible your content is in AI products.
@@ -33,7 +34,7 @@ CK Radar Security stops intrusion attempts across multiple layers:
 
 == External Services ==
 
-The plugin contacts one external service by default (WordPress.org, item 1). The other two are used only when an administrator explicitly enables them and provides the relevant API key/token.
+The plugin contacts one external service by default (WordPress.org, item 1). The others are used only when an administrator explicitly enables them.
 
 1. WordPress.org version check — https://api.wordpress.org/
 * Purpose: Finds out whether the installed WordPress version is marked insecure. Runs once a day; can be turned off in the settings.
@@ -55,7 +56,17 @@ The plugin contacts one external service by default (WordPress.org, item 1). The
 * Terms of Service: https://wpscan.com/terms/
 * Privacy Policy: https://automattic.com/privacy/
 
+4. Your AI provider, through the WordPress AI Client (WordPress 7.0 or later)
+* Purpose: Optional plain-language comment on a behavior analysis finding. OFF by default. It cannot create, change, or apply a rule.
+* Data sent: The type of the finding and counts (requests, addresses, paths, browser identities). IP addresses, paths, browser identity texts, the site address, and user data are not included in the prompt.
+* When: Once per new finding, at most 10 times a day. Your provider may charge for these requests.
+* Service: The provider that you configured in WordPress; its own terms of service and privacy policy apply. The plugin does not include a provider or an API key.
+
 Core file integrity uses WordPress's own get_core_checksums() (api.wordpress.org); that request is handled by WordPress and contains only the core version information.
+
+== Privacy ==
+
+Behavior analysis stores a summary of requests in your own database for 7 days: request type, method, browser identity, and path. The query string is not stored; numbers, email addresses, and token-like parts of the path are masked. The IP address itself is not stored in this summary, only a keyed hash of it, which is still pseudonymous personal data under laws such as the GDPR. Normal page views are sampled, not recorded one by one. The separate security event log contains the IP addresses of attackers.
 
 == Installation ==
 
@@ -92,6 +103,11 @@ No. Content from trusted administrators is never blocked, only logged.
 * Root-folder protection automatically quarantines spam folders, BUT if those folders are recreated repeatedly by a backdoor/web shell, the real issue is the backdoor. Inspect log entries, clean suspicious files, change all passwords, and update plugins/themes.
 
 == Changelog ==
+
+= 3.1.0 =
+* NEW: Behavior analysis. Compares traffic with the site's own normal every 10 minutes, links multi-stage attacks, and proposes temporary rules that are first replayed against the last 7 days. Rules are applied only after an administrator approves them and end after 24 hours. New admin page: "Davranış Analizi".
+* NEW: Alert when an address that attacked the site signs in successfully.
+* NEW: Optional AI comment on findings through the WordPress AI Client. OFF by default; only counts are sent.
 
 = 3.0.0 =
 * NEW: AI agent firewall. Least privilege for agents connected with application passwords (REST, batch, XML-RPC, Abilities API, MCP), three policies, write/delete brakes, audit trail, secret detection in outgoing AI prompts, and a limit on prompts triggered by visitors. Notifies the administrator when a new application password is created.

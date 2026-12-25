@@ -15,7 +15,7 @@ class WPGK_Logger {
 	const SAYAC_TABLO = 'wpgk_sayaclar';
 
 	/** Olaylarını oturumsuz bir ziyaretçinin istediği kadar üretebildiği modüller. */
-	protected static $ziyaretci_modulleri = array( 'exploit', 'giris', 'oran', 'suru', 'ai' );
+	protected static $ziyaretci_modulleri = array( 'exploit', 'giris', 'oran', 'suru', 'ai', 'davranis' );
 
 	protected static function ziyaretci_olayi_mi( $modul, $olay ) {
 		return in_array( $modul, self::$ziyaretci_modulleri, true ) || 'spam_yorum_engellendi' === $olay;
@@ -141,8 +141,33 @@ class WPGK_Logger {
 			KEY biten (biten)
 		) {$collate};";
 
+		// Davranış analizi: 10 dakikalık dilimlerde trafik özeti. IP'nin kendisi değil,
+		// anahtarlı özeti yazılır. Birincil anahtar zamanla başladığı için hem son
+		// dilimin çözümlenmesi hem eski satırların silinmesi dar bir aralığı okur.
+		$trafik_tablo = $wpdb->prefix . WPGK_Behavior_Guard::TABLO;
+		$sql         .= " CREATE TABLE {$trafik_tablo} (
+			dilim INT UNSIGNED NOT NULL,
+			ozet CHAR(32) NOT NULL,
+			tur VARCHAR(16) NOT NULL,
+			ip CHAR(16) NOT NULL,
+			ua_ozet CHAR(16) NOT NULL,
+			ua VARCHAR(160) NOT NULL DEFAULT '',
+			yontem VARCHAR(8) NOT NULL,
+			kalip VARCHAR(120) NOT NULL,
+			kapsam VARCHAR(10) NOT NULL,
+			durum TINYINT UNSIGNED NOT NULL DEFAULT 0,
+			uye TINYINT UNSIGNED NOT NULL DEFAULT 0,
+			adet INT UNSIGNED NOT NULL DEFAULT 1,
+			PRIMARY KEY  (dilim,ozet)
+		) {$collate};";
+
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 		dbDelta( $sql );
+
+		// Her istekte okunan iki seçenek baştan yazılır: olmayan bir seçenek, kalıcı
+		// nesne önbelleği bulunmayan sitede her sayfada fazladan bir sorgu demektir.
+		add_option( WPGK_Behavior_Guard::KURAL_SECENEK, array() );
+		add_option( WPGK_Behavior_Guard::DURUM_SECENEK, array() );
 	}
 
 	/**

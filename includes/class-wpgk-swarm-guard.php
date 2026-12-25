@@ -261,7 +261,7 @@ class WPGK_Swarm_Guard {
 	 */
 	protected static function pow_gerekli_mi() {
 		return isset( $GLOBALS['pagenow'] ) && 'wp-login.php' === $GLOBALS['pagenow']
-			&& self::kusatma_mi()
+			&& ( self::kusatma_mi() || WPGK_Behavior_Guard::giris_dogrulama_mi() )
 			&& ! WPGK_Login_Security::beyaz_listede_mi();
 	}
 

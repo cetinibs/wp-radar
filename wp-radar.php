@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       CK Radar Security
  * Plugin URI:        https://github.com/cetinibs/wp-radar
- * Description:        Comprehensive WordPress security: brute-force/login protection, security headers and hardening, core file integrity, exploit/intrusion blocking, AI agent firewall, distributed-attack (swarm) protection, unauthorized user and root-folder detection, and malicious link / SEO-spam cleanup.
- * Version:           3.0.0
+ * Description:        Comprehensive WordPress security: brute-force/login protection, security headers and hardening, core file integrity, exploit/intrusion blocking, AI agent firewall, distributed-attack (swarm) protection, traffic behavior analysis, unauthorized user and root-folder detection, and malicious link / SEO-spam cleanup.
+ * Version:           3.1.0
  * Requires at least: 5.0
  * Requires PHP:      7.0
  * Author:            Çetin Kaya
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Doğrudan erişim engellendi.
 }
 
-define( 'WPGK_VERSION', '3.0.0' );
+define( 'WPGK_VERSION', '3.1.0' );
 define( 'WPGK_FILE', __FILE__ );
 define( 'WPGK_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WPGK_URL', plugin_dir_url( __FILE__ ) );
@@ -39,6 +39,9 @@ require_once WPGK_DIR . 'includes/class-wpgk-virtual-patch.php';
 require_once WPGK_DIR . 'includes/class-wpgk-ai-guard.php';
 require_once WPGK_DIR . 'includes/class-wpgk-agent-firewall.php';
 require_once WPGK_DIR . 'includes/class-wpgk-swarm-guard.php';
+require_once WPGK_DIR . 'includes/class-wpgk-behavior-guard.php';
+require_once WPGK_DIR . 'includes/class-wpgk-behavior-analysis.php';
+require_once WPGK_DIR . 'includes/class-wpgk-behavior-page.php';
 require_once WPGK_DIR . 'includes/class-wpgk-admin.php';
 require_once WPGK_DIR . 'includes/class-wpgk-plugin.php';
 
@@ -131,6 +134,11 @@ function wpgk_varsayilan_ayarlar() {
 		'suru_koruma'             => 1,
 		'suru_blok_esik'          => 25,
 		'suru_site_esik'          => 30,
+		// Davranış analizi: trafiği sitenin normaliyle karşılaştırır, kural ÖNERİR.
+		// Hiçbir kural yönetici onayı olmadan uygulanmaz. AI yorumu ücretli bir
+		// sağlayıcı kullanabileceği için kapalıdır.
+		'davranis_analizi'        => 1,
+		'davranis_ai'             => 0,
 		// Zafiyet taraması (WPScan) — varsayılan kapalı.
 		'vuln_tarama'             => 0,
 		'wpscan_token'            => '',
@@ -188,6 +196,19 @@ function wpgk_guvenilir_listeyi_kur() {
 }
 
 /**
+ * Davranış analizinin 10 dakikalık aralığı. Etkinleştirme sırasında plugins_loaded
+ * çoktan geçtiği için sınıf kurucusunda değil burada eklenir.
+ */
+function wpgk_cron_araliklari( $araliklar ) {
+	$araliklar['wpgk_on_dakika'] = array(
+		'interval' => 10 * MINUTE_IN_SECONDS,
+		'display'  => 'CK Radar Security (10 dk)',
+	);
+	return $araliklar;
+}
+add_filter( 'cron_schedules', 'wpgk_cron_araliklari' ); // phpcs:ignore WordPress.WP.CronInterval.CronSchedulesInterval -- Dakikalar süren saldırılar daha uzun aralıkta geç görülür; görev birkaç sorgudur.
+
+/**
  * Zamanlanmış görevleri (yoksa) kurar.
  */
 function wpgk_gorevleri_planla() {
@@ -197,13 +218,16 @@ function wpgk_gorevleri_planla() {
 	if ( ! wp_next_scheduled( 'wpgk_saatlik_tarama' ) ) {
 		wp_schedule_event( time(), 'hourly', 'wpgk_saatlik_tarama' );
 	}
+	if ( ! wp_next_scheduled( 'wpgk_davranis_analiz' ) ) {
+		wp_schedule_event( time() + 10 * MINUTE_IN_SECONDS, 'wpgk_on_dakika', 'wpgk_davranis_analiz' );
+	}
 }
 
 /**
  * Devre dışı bırakma: zamanlanmış görevleri ve .htaccess kurallarını temizler.
  */
 function wpgk_devre_disi() {
-	foreach ( array( 'wpgk_gunluk_tarama', 'wpgk_saatlik_tarama' ) as $kanca ) {
+	foreach ( array( 'wpgk_gunluk_tarama', 'wpgk_saatlik_tarama', 'wpgk_davranis_analiz' ) as $kanca ) {
 		$zaman = wp_next_scheduled( $kanca );
 		if ( $zaman ) {
 			wp_unschedule_event( $zaman, $kanca );

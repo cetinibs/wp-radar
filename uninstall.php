@@ -20,8 +20,11 @@ function wpgk_kaldir_site_verisi() {
 	delete_option( 'wpgk_dosya_baseline' );
 	delete_option( 'wpgk_son_tarama' );
 	delete_option( 'wpgk_surum' );
+	foreach ( array( 'durum', 'kurallar', 'ozet', 'bulgular' ) as $ad ) {
+		delete_option( 'wpgk_davranis_' . $ad );
+	}
 
-	foreach ( array( 'wpgk_olaylar', 'wpgk_sayaclar' ) as $ad ) {
+	foreach ( array( 'wpgk_olaylar', 'wpgk_sayaclar', 'wpgk_trafik' ) as $ad ) {
 		$tablo = $wpdb->prefix . $ad;
 		$wpdb->query( "DROP TABLE IF EXISTS {$tablo}" );
 	}
@@ -53,7 +56,7 @@ $wpdb->query(
 );
 
 // Zamanlanmış görevleri temizle.
-foreach ( array( 'wpgk_gunluk_tarama', 'wpgk_saatlik_tarama' ) as $kanca ) {
+foreach ( array( 'wpgk_gunluk_tarama', 'wpgk_saatlik_tarama', 'wpgk_davranis_analiz' ) as $kanca ) {
 	$zaman = wp_next_scheduled( $kanca );
 	if ( $zaman ) {
 		wp_unschedule_event( $zaman, $kanca );
