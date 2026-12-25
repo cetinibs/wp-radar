@@ -33,7 +33,7 @@ class WPGK_Behavior_Page {
 				break;
 			case 'yoksay':
 				WPGK_Behavior_Analysis::yoksay( $id );
-				$sonuc = 'Bulgu yoksayıldı. Aynı kaynağın aynı davranışı 7 gün bildirilmeyecek.';
+				$sonuc = 'Bulgu yoksayıldı. Aynı kaynağın aynı davranışı 7 gün bildirilmeyecek; kaynak tek bir tarayıcı kimliği değilse bu, aynı türdeki bütün artışlar için geçerlidir. Saldırı kritik düzeye çıkarsa yine bildirilir.';
 				break;
 			case 'kaldir':
 				WPGK_Behavior_Analysis::kaldir( $id );

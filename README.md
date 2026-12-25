@@ -62,7 +62,7 @@ WP Radar is a defensive, all-in-one security plugin that hardens WordPress again
 <summary><b>📈 Behaviour analysis</b></summary>
 
 - Every 10 minutes, compares probing, exploit attempts, failed logins, rejected API requests, and missing pages with the site's own last 7 days. Fixed thresholds apply during the first 3 days
-- Links steps from the same source: probing → exploit attempt → password guessing. A successful login from an attacking address is a critical alert
+- Links steps from the same source: probing → exploit attempt → password guessing. A successful login from an address that probed or attacked the site within the last hour is a critical alert
 - Proposes a rule based on browser identity, path, and method, never on an IP address. The rule is replayed against recorded traffic first; if it touches normal visitors, or there is too little data, no rule is proposed
 - **You decide:** a rule works only after you click "Uygula" (Apply) and ends after 24 hours. For login attacks it asks browsers for a small calculation instead of blocking
 - Optional comment by the AI provider configured in WordPress (off by default). Only counts are sent; the comment cannot change the rule

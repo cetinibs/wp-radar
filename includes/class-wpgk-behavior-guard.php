@@ -272,6 +272,10 @@ class WPGK_Behavior_Guard {
 		if ( WPGK_Util::engellendi_mi() ) {
 			return '';
 		}
+		// Doğrulaması eksik giriş gibi, sonuçlanmamış form gönderimleri normal trafik değildir.
+		if ( 'giris' === $o['kapsam'] && 'POST' === $o['yontem'] && $kod < 400 ) {
+			return '';
+		}
 		if ( $kod >= 500 ) {
 			return 'hata';
 		}
@@ -303,6 +307,12 @@ class WPGK_Behavior_Guard {
 		}
 		$o   = self::ozellikler();
 		$kod = (int) http_response_code();
+		if ( 'rest' === $o['kapsam'] && self::kimlikli_istemci_mi() ) {
+			// Uygulama parolasıyla bağlanan otomasyon, kuralların uygulandığı anda henüz
+			// tanınmaz ve muaf tutulamaz. Kaydı tutulur ki ona takılacak kural önerilmesin.
+			self::yaz( $o, 'normal', $kod, 1, true, 'dav_b_' );
+			return;
+		}
 		$tur = self::siniflandir( $o, $kod );
 		if ( '' === $tur ) {
 			return;
@@ -321,7 +331,15 @@ class WPGK_Behavior_Guard {
 		if ( ( $uye && 'giris_basarili' !== $tur && current_user_can( 'edit_posts' ) ) || WPGK_Login_Security::beyaz_listede_mi() ) {
 			return;
 		}
-		self::yaz( $o, $tur, $kod, $agirlik, $uye, $normal );
+		// Girişin ayrı kotası vardır: sayfa isteği yağdıran saldırgan, kendi başarılı
+		// girişinin kaydedilmesini önleyemesin.
+		self::yaz( $o, $tur, $kod, $agirlik, $uye, 'giris_basarili' === $tur ? 'dav_b_' : ( $normal ? 'dav_n_' : 'dav_s_' ) );
+	}
+
+	/** İstek, Authorization başlığıyla GEÇERLİ bir kullanıcı olarak mı yapıldı? */
+	protected static function kimlikli_istemci_mi() {
+		return ( ! empty( $_SERVER['PHP_AUTH_USER'] ) || ! empty( $_SERVER['HTTP_AUTHORIZATION'] ) || ! empty( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ) )
+			&& is_user_logged_in();
 	}
 
 	/** Normal isteklerin kaçta biri yazılsın? Çözümleme görevi trafiğe göre ayarlar. */
@@ -330,13 +348,14 @@ class WPGK_Behavior_Guard {
 		return isset( $durum['oran'] ) ? max( 1, min( 500, (int) $durum['oran'] ) ) : 5;
 	}
 
-	protected static function yaz( $o, $tur, $kod, $agirlik, $uye, $normal ) {
+	protected static function yaz( $o, $tur, $kod, $agirlik, $uye, $kota ) {
 		global $wpdb;
 		$dilim = self::dilim();
-		$kota  = ( $normal ? 'dav_n_' : 'dav_s_' ) . $dilim;
+		$sinir = 'dav_n_' === $kota ? self::NORMAL_KOTA : self::SUPHELI_KOTA;
+		$kota .= $dilim;
 		// Normal ve şüpheli kotası ayrıdır: istek seli, kuralın deneneceği normal
 		// örnekleri dışarıda bırakamasın.
-		if ( WPGK_Logger::sayac_oku( $kota ) >= ( $normal ? self::NORMAL_KOTA : self::SUPHELI_KOTA ) ) {
+		if ( WPGK_Logger::sayac_oku( $kota ) >= $sinir ) {
 			return;
 		}
 		$ip    = self::ip_ozeti( WPGK_Logger::ip_al() );

@@ -1042,6 +1042,14 @@ for ( $i = 1; $i <= 1000; $i++ ) {
 	$ozet[ 5000 - $i ] = array( 'kesif' => 100000 );
 }
 dogrula( 'Şişirilmiş geçmiş eşiği en çok 10 katına çıkarıyor', 150 === WPGK_Behavior_Analysis::esik( 'kesif', $ozet, 5000, 3990 ) );
+update_option( 'wpgk_davranis_durum', array( 'oran' => 1 ) );
+$yogun = array();
+for ( $i = 1; $i <= 720; $i++ ) {
+	$yogun[ 5000 - $i ] = array( 'gonderim' => 500, 'kayip' => 90 );
+}
+dogrula( 'Hep yoğun olan site kendi normalini öğreniyor', 1000 === WPGK_Behavior_Analysis::esik( 'gonderim', $yogun, 5000, 4280 ) && 180 === WPGK_Behavior_Analysis::esik( 'kayip', $yogun, 5000, 4280 ), WPGK_Behavior_Analysis::esik( 'gonderim', $yogun, 5000, 4280 ) );
+update_option( 'wpgk_davranis_durum', array( 'oran' => 500 ) );
+dogrula( 'Örneklenen tek gönderim artış sayılmıyor', 2500 === WPGK_Behavior_Analysis::esik( 'gonderim', array(), 5000, 4000 ) );
 dogrula( 'Sakin sitede eşik yarıya iniyor', 8 === WPGK_Behavior_Analysis::esik( 'kesif', array(), 5000, 4000 ) );
 dogrula( 'Öğrenme bitmeden sabit eşik kullanılıyor', 15 === WPGK_Behavior_Analysis::esik( 'kesif', $ozet, 5000, 4900 ) );
 
@@ -1142,6 +1150,62 @@ update_option( 'wpgk_davranis_durum', array( 'son' => WPGK_Behavior_Guard::dilim
 $b = dav_cozumle();
 dogrula( 'Yoksayılan bulgu yeniden bildirilmiyor', 1 === count( $b ) && 'yoksayildi' === $b[0]['durum'], $b );
 
+// Sahibin uygulama parolasıyla çalışan betiği, saldırganla aynı kimliği kullanıyor.
+$betik_ua = 'python-requests/2.32.3';
+$up       = WP_Application_Passwords::create_new_application_password( $yonetici->ID, array( 'name' => 'dav-' . wp_rand() ) );
+$basic    = 'Authorization: Basic ' . base64_encode( 'labadmin:' . $up[0] );
+$rest_sel = function ( $yol ) use ( $betik_ua ) {
+	for ( $i = 0; $i < 60; $i++ ) {
+		dav_satir( array( 'tur' => 'rest_red', 'kapsam' => 'rest', 'kalip' => $yol, 'ua' => $betik_ua, 'ua_ozet' => dav_ua_ozet( $betik_ua ), 'durum' => 4 ) );
+	}
+};
+dav_sifirla();
+$rest_sel( '/wp-json/wp/v2/posts' );
+$b = dav_bul( dav_cozumle(), 'rest_red' );
+dogrula( 'Kontrol: otomasyon yokken REST kuralı öneriliyor', $b && $b['kural'], $b );
+update_option( 'wpgk_davranis_kurallar', array( 'abc' => array( 'eylem' => 'engelle', 'kosul' => array( 'ua_ozet' => dav_ua_ozet( $betik_ua ), 'kapsam' => 'rest' ), 'ua' => $betik_ua, 'bas' => time(), 'bitis' => time() + 900 ) ), true );
+$y = istek( '/wp-json/wp/v2/posts', array( 'ua' => $betik_ua, 'baslik' => array( $basic ) ) );
+dogrula( 'Kontrol: böyle bir kural sahibin betiğini de engellerdi', 403 === $y['kod'], $y['kod'] );
+dav_sifirla();
+$y = istek( '/wp-json/wp/v2/posts', array( 'ua' => $betik_ua, 'baslik' => array( $basic ) ) );
+dogrula( 'Kimlikli REST isteği örneklenmeden kaydediliyor', 200 === $y['kod'] && 1 === dav_say( "uye=1 AND ua='python-requests/2.32.3'" ), $y['kod'] );
+$rest_sel( '/wp-json/wp/v2/posts' );
+$b = dav_bul( dav_cozumle(), 'rest_red' );
+dogrula( 'Sahibin otomasyonuna takılacak kural önerilmiyor', $b && null === $b['kural'], $b );
+dav_sifirla();
+istek( '/wp-json/wp/v2/posts', array( 'ua' => $betik_ua, 'baslik' => array( $basic ) ) );
+$rest_sel( '/wp-json/wp/v2/users' );
+$b = dav_bul( dav_cozumle(), 'rest_red' );
+$c = $b ? WPGK_Behavior_Analysis::uygula( dav_kimlik( 'rest_red' ) ) : '';
+$y = istek( '/wp-json/wp/v2/posts', array( 'ua' => $betik_ua, 'baslik' => array( $basic ) ) );
+$c2 = istek( '/wp-json/wp/v2/users', array( 'ua' => $betik_ua ) );
+dogrula( 'Başka adrese yazılan dar kural otomasyona dokunmuyor', true === $c && 200 === $y['kod'] && 403 === $c2['kod'], array( $c, $y['kod'], $c2['kod'] ) );
+dav_sifirla();
+for ( $i = 0; $i < 60; $i++ ) {
+	dav_satir( array( 'tur' => 'kayip', 'kalip' => $i < 45 ? '/urun-#/' : '/yok-' . chr( 97 + $i % 26 ) . '/', 'adet' => $i < 45 ? 20 : 1, 'durum' => 4 ) );
+}
+for ( $i = 0; $i < 30; $i++ ) {
+	dav_satir( array( 'tur' => 'kayip', 'kalip' => '/eksik-' . chr( 97 + $i % 26 ) . chr( 97 + intdiv( $i, 26 ) ) . '/', 'durum' => 4 ) );
+}
+$b = dav_bul( dav_cozumle(), 'kayip' );
+dogrula( 'Gerçek ürünleri de kapsayabilecek kalıba kural önerilmiyor', $b && null === $b['kural'], $b );
+dav_sifirla();
+$zincir_ekle = function ( $n ) {
+	for ( $i = 0; $i < $n; $i++ ) {
+		dav_satir( array( 'tur' => 'giris_hata', 'kapsam' => 'giris', 'yontem' => 'POST', 'kalip' => '/wp-login.php', 'ip' => 'aaaaaaaaaaaaaaaa' ) );
+	}
+};
+for ( $i = 0; $i < 5; $i++ ) {
+	dav_satir( array( 'tur' => 'kesif', 'kapsam' => 'kesif', 'kalip' => '/.env', 'durum' => 4, 'ip' => 'aaaaaaaaaaaaaaaa' ) );
+	dav_satir( array( 'tur' => 'saldiri', 'kalip' => '/', 'kapsam' => 'ozel', 'durum' => 4, 'ip' => 'aaaaaaaaaaaaaaaa' ) );
+}
+dav_cozumle();
+WPGK_Behavior_Analysis::yoksay( dav_kimlik( 'zincir' ) );
+$zincir_ekle( 4 );
+update_option( 'wpgk_davranis_durum', array( 'son' => WPGK_Behavior_Guard::dilim() - 1 ) + get_option( 'wpgk_davranis_durum' ), true );
+$b = array_values( array_filter( dav_cozumle(), function ( $x ) { return 'zincir' === $x['tur']; } ) );
+dogrula( 'Yoksayılan saldırı ağırlaşınca yeniden bildiriliyor', 2 === count( $b ) && 1 === count( array_filter( $b, function ( $x ) { return 'yeni' === $x['durum'] && 'kritik' === $x['seviye']; } ) ), $b );
+
 bolum( 'Davranış: yanlış alarm' );
 dav_sifirla();
 for ( $i = 0; $i < 300; $i++ ) { // Kampanya e-postasında tek bir bozuk bağlantı.
@@ -1162,6 +1226,7 @@ for ( $i = 0; $i < 30; $i++ ) { // Googlebot kılığında tarama.
 $b = dav_cozumle();
 dogrula( 'Googlebot kimliği için asla kural önerilmiyor', 1 === count( $b ) && null === $b[0]['kural'], $b );
 dav_sifirla();
+update_option( 'wpgk_davranis_durum', array( 'oran' => 1 ) + get_option( 'wpgk_davranis_durum' ), true );
 for ( $i = 0; $i < 200; $i++ ) { // Ödeme kuruluşunun kimliksiz bildirimleri.
 	dav_satir( array( 'tur' => 'gonderim', 'yontem' => 'POST', 'kalip' => '/odeme-bildirim/', 'ua' => '' ) );
 }
@@ -1197,6 +1262,16 @@ $y = giris( 'labadmin', $parola, array( 'ip' => '46.61.1.1' ) );
 update_option( 'wpgk_davranis_durum', array( 'son' => WPGK_Behavior_Guard::dilim() - 1 ) + get_option( 'wpgk_davranis_durum' ), true );
 $b = dav_bul( dav_cozumle(), 'zincir_giris' );
 dogrula( 'Saldıran adresten başarılı giriş ayrıca bildiriliyor', $y['girdi'] && $b && 'kritik' === $b['seviye'], $b );
+dav_sifirla();
+foreach ( array( WPGK_Behavior_Guard::dilim(), WPGK_Behavior_Guard::dilim() + 1 ) as $d ) {
+	$wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->prefix}wpgk_sayaclar (anahtar, sayi, biten) VALUES (%s, 300, %d) ON DUPLICATE KEY UPDATE sayi = 300", 'dav_n_' . $d, time() + 900 ) );
+}
+foreach ( array( '/.env', '/backup.zip', '/adminer.php', '/.git/config', '/wp-config.php~' ) as $yol ) {
+	istek( $yol, array( 'ip' => '46.62.1.1' ) );
+}
+giris( 'labadmin', $parola, array( 'ip' => '46.62.1.1' ) );
+$b = dav_bul( dav_cozumle(), 'zincir_giris' );
+dogrula( 'Normal kotası dolsa da yoklama yapan adresin girişi bildiriliyor', $b && 'kritik' === $b['seviye'], $b );
 dav_sifirla();
 for ( $i = 0; $i < 6; $i++ ) { // Her aşama başka adresten, aynı ender kimlikle.
 	dav_satir( array( 'tur' => 'kesif', 'kapsam' => 'kesif', 'kalip' => '/.env', 'durum' => 4, 'ua' => DAV_BETIK ) );

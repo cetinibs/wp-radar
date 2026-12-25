@@ -114,7 +114,11 @@ class WPGK_Behavior_Analysis {
 
 		foreach ( self::turler() as $tur => $bilgi ) {
 			$deger = isset( $sayilar[ $tur ] ) ? $sayilar[ $tur ] : 0;
-			$esik  = self::esik( $tur, $ozet, $dilim, $bas );
+			// Form/AJAX yoğunluğu siteden siteye çok değişir; öğrenilmeden yorumlanmaz.
+			if ( 'gonderim' === $tur && $dilim - $bas < self::OGRENME ) {
+				continue;
+			}
+			$esik = self::esik( $tur, $ozet, $dilim, $bas );
 			if ( $deger >= $esik ) {
 				$adaylar[] = array(
 					'tur'    => $tur,
@@ -136,8 +140,6 @@ class WPGK_Behavior_Analysis {
 		}
 		$adaylar = array_merge( $adaylar, self::zincirler( $dilim ) );
 
-		// Saldırı dilimi "normal"e katılmaz.
-		$sayilar['i']   = $adaylar ? 1 : 0;
 		$ozet[ $dilim ] = $sayilar;
 		foreach ( array_keys( $ozet ) as $d ) {
 			if ( $d <= $dilim - self::PENCERE ) {
@@ -185,6 +187,10 @@ class WPGK_Behavior_Analysis {
 
 	/**
 	 * Sınıfın eşiği: öğrenme bitmediyse sabit değer, bittiyse sitenin normali.
+	 *
+	 * Yoğun dilimler hesaptan çıkarılmaz: çıkarılsaydı trafiği hep sabit eşiğin üstünde
+	 * olan bir site kendi normalini hiç öğrenemezdi. Zehirlemeyi %95'lik değer ve
+	 * aşağıdaki sınırlar önler.
 	 */
 	public static function esik( $tur, $ozet, $dilim, $bas ) {
 		$turler = self::turler();
@@ -194,19 +200,14 @@ class WPGK_Behavior_Analysis {
 			return $sabit;
 		}
 		$degerler = array();
-		$isaretli = 0;
 		foreach ( $ozet as $d => $s ) {
 			if ( $d >= $dilim || $d < $dilim - $gecmis ) {
-				continue;
-			}
-			if ( ! empty( $s['i'] ) ) {
-				$isaretli++;
 				continue;
 			}
 			$degerler[] = isset( $s[ $tur ] ) ? (int) $s[ $tur ] : 0;
 		}
 		// Kaydı olmayan dilimlerde istek gelmemiştir: sıfır sayılır.
-		$degerler = array_merge( $degerler, array_fill( 0, max( 1, $gecmis - $isaretli - count( $degerler ) ), 0 ) );
+		$degerler = array_merge( $degerler, array_fill( 0, max( 1, $gecmis - count( $degerler ) ), 0 ) );
 		sort( $degerler );
 		$n      = count( $degerler );
 		$orta   = $degerler[ (int) floor( ( $n - 1 ) / 2 ) ];
@@ -218,6 +219,12 @@ class WPGK_Behavior_Analysis {
 		sort( $sapma );
 		$mad      = $sapma[ (int) floor( ( $n - 1 ) / 2 ) ];
 		$ogrenilen = max( 2 * $p95, $orta + 6 * 1.4826 * $mad );
+		if ( 'gonderim' === $tur ) {
+			// Bu sınıf örneklenir: tek kayıt "oran" kadar istek sayılır; birkaç kayıt artış
+			// değildir. Kural da üretmediği için üst sınıra gerek yoktur.
+			$durum = get_option( WPGK_Behavior_Guard::DURUM_SECENEK, array() );
+			return (int) ceil( max( $sabit / 2, $ogrenilen, 5 * ( isset( $durum['oran'] ) ? (int) $durum['oran'] : 5 ) ) );
+		}
 		return (int) ceil( max( $sabit / 2, min( 10 * $sabit, $ogrenilen ) ) );
 	}
 
@@ -238,6 +245,8 @@ class WPGK_Behavior_Analysis {
 		$kimlik = array();
 
 		foreach ( array( 'ua_ozet', 'ip' ) as $alan ) {
+			// Yoklama ya da açık denemesi yapmış bir ADRESTEN başarılı giriş tek başına yeter.
+			$giris = 'ip' === $alan ? ' OR (b > 0 AND (k >= 5 OR s >= 3))' : '';
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Tablo ve sütun adları sabittir.
 			$satirlar = $wpdb->get_results(
 				$wpdb->prepare(
@@ -245,7 +254,7 @@ class WPGK_Behavior_Analysis {
 						SUM(IF(tur = 'kesif', adet, 0)) AS k, SUM(IF(tur = 'saldiri', adet, 0)) AS s,
 						SUM(IF(tur = 'giris_hata', adet, 0)) AS g, SUM(IF(tur = 'giris_basarili', adet, 0)) AS b
 					FROM {$tablo} WHERE dilim BETWEEN %d AND %d AND tur IN ('kesif','saldiri','giris_hata','giris_basarili')
-					GROUP BY {$alan} HAVING (k >= 5) + (s >= 3) + (g >= 3) >= 2 ORDER BY b DESC, SUM(adet) DESC LIMIT 10",
+					GROUP BY {$alan} HAVING (k >= 5) + (s >= 3) + (g >= 3) >= 2{$giris} ORDER BY b DESC, SUM(adet) DESC LIMIT 10",
 					$bas,
 					$dilim
 				)
@@ -416,6 +425,11 @@ class WPGK_Behavior_Analysis {
 		$yok_adres = array() === array_diff( $filtre['turler'], array( 'kayip', 'kesif' ) );
 		$uc        = in_array( $yol->kapsam, array( 'rest', 'xmlrpc', 'kesif' ), true ) || $yok_adres;
 		$acik      = ! in_array( $yol->kapsam, array( 'giris', 'ozel' ), true );
+		// /urun-#/ hem olmayan hem GERÇEK ürünlerin kalıbıdır; önbellekteki ürün
+		// sayfaları denemede görünmediği için böyle bir kalıba genel kural yazılmaz.
+		if ( 'diger' === $yol->kapsam && false !== strpbrk( $yol->kalip, '#*' ) ) {
+			$uc = false;
+		}
 
 		// Sıradan bir tarayıcı kimliğiyle ya da kimliksiz kural, yalnızca içerik sayfası
 		// OLMAYAN adreslere yazılır: önbellekteki bir sayfanın gerçek ziyaretçileri
@@ -518,7 +532,8 @@ class WPGK_Behavior_Analysis {
 			// Aynı kaynağın süren saldırısı tek bulguda toplanır.
 			$id = '';
 			foreach ( $liste as $eski_id => $b ) {
-				$susturulmus = 'yoksayildi' === $b['durum'] && $dilim < $b['karar'] + self::PENCERE;
+				$susturulmus = 'yoksayildi' === $b['durum'] && $dilim < $b['karar'] + self::PENCERE
+					&& ( 'kritik' !== $a['seviye'] || 'kritik' === $b['seviye'] ); // Ağırlaşan saldırı susturulmaz.
 				$suruyor     = 'yoksayildi' !== $b['durum'] && $dilim - $b['filtre']['son'] <= self::BIRLESTIR
 					&& ( 'yeni' === $b['durum'] || isset( $aktif[ $eski_id ] ) );
 				if ( $b['anahtar'] === $anahtar && ( $susturulmus || $suruyor ) ) {

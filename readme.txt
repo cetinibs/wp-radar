@@ -106,7 +106,7 @@ No. Content from trusted administrators is never blocked, only logged.
 
 = 3.1.0 =
 * NEW: Behavior analysis. Compares traffic with the site's own normal every 10 minutes, links multi-stage attacks, and proposes temporary rules that are first replayed against the last 7 days. Rules are applied only after an administrator approves them and end after 24 hours. New admin page: "Davranış Analizi".
-* NEW: Alert when an address that attacked the site signs in successfully.
+* NEW: Alert when an address that probed or attacked the site signs in successfully within an hour.
 * NEW: Optional AI comment on findings through the WordPress AI Client. OFF by default; only counts are sent.
 
 = 3.0.0 =
