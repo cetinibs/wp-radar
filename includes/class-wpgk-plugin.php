@@ -24,6 +24,9 @@ final class WPGK_Plugin {
 	public $ai_guard;
 	public $agent_firewall;
 	public $swarm_guard;
+	public $behavior_guard;
+	public $behavior_analysis;
+	public $behavior_page;
 	public $admin;
 
 	public static function instance() {
@@ -47,9 +50,12 @@ final class WPGK_Plugin {
 		$this->ai_guard       = new WPGK_AI_Guard();
 		$this->agent_firewall = new WPGK_Agent_Firewall();
 		$this->swarm_guard    = new WPGK_Swarm_Guard();
+		$this->behavior_guard = new WPGK_Behavior_Guard();
+		$this->behavior_analysis = new WPGK_Behavior_Analysis();
 
 		if ( is_admin() ) {
-			$this->admin = new WPGK_Admin();
+			$this->admin         = new WPGK_Admin();
+			$this->behavior_page = new WPGK_Behavior_Page();
 		}
 
 		// Sürüm yükseltmelerinde şema/ayar güncellemesi (aktivasyon kancası

@@ -27,7 +27,7 @@ php tests/entegrasyon.php <wp-kök> <url> <parola-dosyası> [node] [parça]
 
 `mysqli`, `curl`, `mbstring` ve `dom` PHP eklentileri ile Node.js gerekir; Node, giriş formundaki hesaplama betiğini (`assets/js/login-pow.js`) çalıştırır. Web sunucusunda opcache açık olmalı, yoksa paket dakikalar sürer.
 
-`parça` 1 (yamalar, ajanlar, AI) ya da 2 (sürü, giriş, dosya, yükseltme) olabilir; verilmezse bütün testler çalışır. İki parça ayrı kurulumlarda aynı anda çalıştırılabilir.
+`parça` 1 (yamalar, ajanlar, AI), 2 (sürü, giriş, dosya, yükseltme) ya da 3 (davranış analizi) olabilir; verilmezse bütün testler çalışır. Parçalar ayrı kurulumlarda aynı anda çalıştırılabilir.
 
 7.0.1 gibi eski bir sürümde çekirdek açıklarının kontrol testleri de çalışır; güncel sürümlerde atlanır.
 

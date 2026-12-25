@@ -4,12 +4,12 @@
 
 ### Open-source WordPress security — AI agent firewall, request firewall, distributed-attack defense, malware & integrity scanning, login hardening.
 
-[![Version](https://img.shields.io/badge/version-3.0.0-2271b1.svg?style=flat-square)](https://github.com/cetinibs/wp-radar/releases)
+[![Version](https://img.shields.io/badge/version-3.1.0-2271b1.svg?style=flat-square)](https://github.com/cetinibs/wp-radar/releases)
 [![WordPress](https://img.shields.io/badge/WordPress-5.0%2B-21759b.svg?style=flat-square&logo=wordpress&logoColor=white)](https://wordpress.org/)
 [![PHP](https://img.shields.io/badge/PHP-7.0%2B-777bb4.svg?style=flat-square&logo=php&logoColor=white)](https://www.php.net/)
 [![License](https://img.shields.io/badge/license-GPL--2.0-2ea44f.svg?style=flat-square)](LICENSE)
 
-*Integration-tested on WordPress 7.0.1 and 7.0.3 · no external service needed for core protection*
+*Integration-tested on WordPress 7.1.5 and 7.2 · no external service needed for core protection*
 
 </div>
 
@@ -23,6 +23,7 @@ WP Radar is a defensive, all-in-one security plugin that hardens WordPress again
 |---|---|
 | 🤖 **AI agent firewall** | Agents get content access, not the whole admin account: no user, settings, plugin, or theme changes |
 | 🐝 **Swarm defense** | Sees attacks spread over many IPs, and asks login browsers for a small calculation while one is running |
+| 📈 **Behaviour analysis** | Compares traffic with the site's own normal and proposes temporary rules; nothing is blocked until you approve |
 | 🩹 **Virtual patches** | Covers known, exploited vulnerabilities until the site is updated |
 | 🔥 **Request firewall** | Signature rules stop injection, traversal, web shells, and bots early in the WordPress request |
 | 🧠 **Behaviour-based blocking** | Bad IPs are blocked by what they *do*, not where they're from — no geo-walls, no blocked customers |
@@ -54,6 +55,22 @@ WP Radar is a defensive, all-in-one security plugin that hardens WordPress again
 - An attacking network block loses the login page, not the site
 - Siege mode: the login form requires a proof-of-work answer, calculated by the browser, usable once
 - Addresses of proxies and CDNs that are not configured as trusted are not blocked as a whole
+
+</details>
+
+<details>
+<summary><b>📈 Behaviour analysis</b></summary>
+
+- Every 10 minutes, compares probing, exploit attempts, failed logins, rejected API requests, and missing pages with the site's own last 7 days. Fixed thresholds apply during the first 3 days
+- Links steps from the same source: probing → exploit attempt → password guessing. A successful login from an address that probed or attacked the site within the last hour is a critical alert
+- Proposes a rule based on browser identity, path, and method, never on an IP address. The rule is replayed against recorded traffic first; if it touches normal visitors, or there is too little data, no rule is proposed
+- **You decide:** a rule works only after you click "Uygula" (Apply) and ends after 24 hours. For login attacks it asks browsers for a small calculation instead of blocking
+- Optional comment by the AI provider configured in WordPress (off by default). Only counts are sent; the comment cannot change the rule
+- Stores a keyed hash instead of the IP, masks numbers and tokens in paths, and deletes records after 7 days
+
+**Cost:** a page view outside the sample adds no database query. A recorded request adds two writes and two reads.
+
+**Limits:** pages served from a cache never reach the plugin, so they are missing from the comparison. Each site sees only its own traffic. The analysis runs on WP-Cron, so it can be late on a site with few uncached visits.
 
 </details>
 

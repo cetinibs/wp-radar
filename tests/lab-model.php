@@ -17,7 +17,9 @@ use WordPress\AiClient\Providers\Enums\ProviderTypeEnum;
 use WordPress\AiClient\Providers\Models\Contracts\ModelInterface;
 use WordPress\AiClient\Providers\Models\DTO\ModelConfig;
 use WordPress\AiClient\Providers\Models\DTO\ModelMetadata;
+use WordPress\AiClient\Providers\Models\DTO\SupportedOption;
 use WordPress\AiClient\Providers\Models\Enums\CapabilityEnum;
+use WordPress\AiClient\Providers\Models\Enums\OptionEnum;
 use WordPress\AiClient\Providers\Models\TextGeneration\Contracts\TextGenerationModelInterface;
 use WordPress\AiClient\Results\DTO\Candidate;
 use WordPress\AiClient\Results\DTO\GenerativeAiResult;
@@ -68,7 +70,7 @@ class WPGK_Lab_Model implements ModelInterface, TextGenerationModelInterface {
 	}
 
 	public function metadata(): ModelMetadata {
-		return new ModelMetadata( 'lab', 'Lab', array( CapabilityEnum::textGeneration() ), array() );
+		return new ModelMetadata( 'lab', 'Lab', array( CapabilityEnum::textGeneration() ), array( new SupportedOption( OptionEnum::inputModalities() ), new SupportedOption( OptionEnum::outputModalities() ) ) );
 	}
 
 	public function providerMetadata(): ProviderMetadata {

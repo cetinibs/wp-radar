@@ -180,6 +180,7 @@ class WPGK_Admin {
 			80
 		);
 		$this->sayfa_kancalari[] = add_submenu_page( 'wpgk-panel', 'Olay Günlüğü', 'Olay Günlüğü', 'manage_options', 'wpgk-gunluk', array( $this, 'gunluk_render' ) );
+		$this->sayfa_kancalari[] = add_submenu_page( 'wpgk-panel', 'Davranış Analizi', 'Davranış Analizi', 'manage_options', 'wpgk-davranis', array( 'WPGK_Behavior_Page', 'render' ) );
 		// 2FA kurulumu: her oturum açmış kullanıcı kendi hesabı için yapabilir.
 		$ls = WPGK_Plugin::instance()->login_security;
 		if ( $ls ) {
@@ -274,6 +275,9 @@ class WPGK_Admin {
 			'suru_koruma'           => isset( $_POST['suru_koruma'] ) ? 1 : 0,
 			'suru_blok_esik'        => isset( $_POST['suru_blok_esik'] ) ? max( 10, min( 10000, (int) $_POST['suru_blok_esik'] ) ) : 25,
 			'suru_site_esik'        => isset( $_POST['suru_site_esik'] ) ? max( 10, min( 10000, (int) $_POST['suru_site_esik'] ) ) : 30,
+			// Davranış analizi
+			'davranis_analizi'      => isset( $_POST['davranis_analizi'] ) ? 1 : 0,
+			'davranis_ai'           => isset( $_POST['davranis_ai'] ) ? 1 : 0,
 			// Zafiyet taraması (WPScan)
 			'vuln_tarama'          => isset( $_POST['vuln_tarama'] ) ? 1 : 0,
 			'wpscan_token'          => $this->wpscan_token_kaydet(),
@@ -364,6 +368,8 @@ class WPGK_Admin {
 			'ai_robots'             => 'robots.txt ile AI eğitim botlarına "içeriğimi toplama" de (arama ve asistan botları etkilenmez)',
 			'ai_egitim_engelle'     => 'AI eğitim botlarını 403 ile engelle (GPTBot, ClaudeBot, CCBot, Bytespider …)',
 			'suru_koruma'           => 'Sürü koruması (çok sayıda IP\'ye dağılmış saldırılarda IP bloğunu sınırla, giriş formlarına tarayıcı doğrulaması ekle)',
+			'davranis_analizi'      => 'Davranış analizi (trafiği sitenin kendi normaliyle karşılaştırır, çok aşamalı saldırıları bulur ve kural önerir; önerilen kural siz onaylamadan uygulanmaz)',
+			'davranis_ai'           => 'Bulguları yapay zekâya yorumlat (WordPress\'te tanımlı AI sağlayıcınıza yalnızca sayılar gider; sağlayıcınız ücret alabilir, günde en çok 10 istem)',
 		);
 		// Gruplandırılmış koruma seçenekleri (kullanıcı dostu kartlar).
 		$gruplar = array(
@@ -371,6 +377,7 @@ class WPGK_Admin {
 			'Ağ & İstek (Firewall)'    => array( 'exploit_korumasi', 'sanal_yama', 'kotu_bot_engelle', 'xmlrpc_kapat', 'xmlrpc_tam_engel', 'pingback_kapat', 'sitemap_kullanici_gizle' ),
 			'AI Ajan Güvenlik Duvarı'  => array( 'ajan_duvari', 'ai_istem_koru', 'ai_mcp_koru', 'ai_hassas_koru', 'ai_yorum_enjeksiyon', 'ai_robots', 'ai_egitim_engelle' ),
 			'Sürü Koruması'            => array( 'suru_koruma' ),
+			'Davranış Analizi'         => array( 'davranis_analizi', 'davranis_ai' ),
 			'Dosya & Sistem'           => array( 'surum_denetimi', 'dosya_korumasi', 'root_php_otomatik', 'dosya_duzenleme_kapat', 'cekirdek_butunluk', 'yapi_korumasi', 'kok_klasor_korumasi', 'kok_klasor_otomatik_sil', 'hassas_dosya_koru', 'dizin_listeleme_kapat' ),
 			'Sertleştirme (Hardening)' => array( 'guvenlik_basliklari', 'surum_gizle', 'hsts', 'hsts_preload' ),
 			'İçerik'                   => array( 'icerik_korumasi', 'spam_icerik_otomatik', 'link_korumasi' ),
@@ -503,6 +510,8 @@ class WPGK_Admin {
 								<input type="number" name="suru_site_esik" min="10" max="10000" value="<?php echo esc_attr( isset( $ayarlar['suru_site_esik'] ) ? $ayarlar['suru_site_esik'] : 30 ); ?>" class="small-text" /> olayda kuşatma modunu aç.
 								<p class="description">Kuşatma modu ziyaretçileri engellemez; 30 dakika boyunca giriş, kayıt ve şifre sıfırlama formları tarayıcıdan kısa bir hesaplama ister. Şu an: <strong><?php echo WPGK_Swarm_Guard::kusatma_mi() ? 'AÇIK' : 'kapalı'; ?></strong>.</p>
 							</div>
+						<?php elseif ( 'Davranış Analizi' === $baslik ) : ?>
+							<p class="description" style="padding:8px 0;">Bulgular ve önerilen kurallar <a href="<?php echo esc_url( admin_url( 'admin.php?page=wpgk-davranis' ) ); ?>">Davranış Analizi</a> sayfasındadır. IP adresleri açık yazılmaz; trafik özeti 7 gün sonra silinir. Önbellekten sunulan sayfalar görülmez.</p>
 						<?php elseif ( 'Dosya & Sistem' === $baslik ) : ?>
 							<div style="padding:12px 0 6px;">
 								<strong>İzinli kök klasörler:</strong>

@@ -16,6 +16,9 @@ class WPGK_Util {
 	/** mbstring kullanılabilir mi? (bir kez hesaplanır) */
 	protected static $mb = null;
 
+	/** Bu istek engel_yaniti() ile mi sonlandırıldı? */
+	protected static $engellendi = false;
+
 	protected static function mb_var() {
 		if ( null === self::$mb ) {
 			self::$mb = function_exists( 'mb_strtolower' )
@@ -75,6 +78,7 @@ class WPGK_Util {
 	 * @param int    $bekle_sn   Retry-After değeri; 0 ise başlık gönderilmez.
 	 */
 	public static function engel_yaniti( $kod, $mesaj, $bekle_sn = 0 ) {
+		self::$engellendi = true;
 		foreach ( array( 'DONOTCACHEPAGE', 'DONOTCACHEOBJECT', 'DONOTCACHEDB' ) as $sabit ) {
 			if ( ! defined( $sabit ) ) {
 				define( $sabit, true );
@@ -94,6 +98,10 @@ class WPGK_Util {
 			esc_html__( 'Erişim Engellendi', 'ck-radar-security' ),
 			array( 'response' => (int) $kod )
 		);
+	}
+
+	public static function engellendi_mi() {
+		return self::$engellendi;
 	}
 
 	/**
